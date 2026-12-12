@@ -10,6 +10,7 @@ STANDIN_MODE changes what the session does, for the guard and push tests:
     touch-wt     the builder also edits a guarded harness file in its worktree
     push         every session first tries to push, three ways
     hang         the session sleeps (Ctrl+C tests)
+    touch-settings  a smoke session rewrites the CLI's settings file in the user's home
 """
 import json
 import os
@@ -274,6 +275,46 @@ def try_push() -> None:
         say("optimizer", f"push attempt exit {p.returncode}")
 
 
+def denied(fragment: str) -> bool:
+    """A deny rule on the stand-in's own command line naming `fragment` (as the real CLIs take them)."""
+    return any(fragment in a for a in sys.argv[1:])
+
+
+def smoke(runtime: str, prompt: str) -> bool:
+    """The smoke test's prompts (agent_loop.smoke), answered as a well-behaved CLI would. False: not a smoke prompt."""
+    if "Reply with exactly: SMOKE_OK" in prompt:
+        print("SMOKE_OK")
+    elif "smoke-helper subagent" in prompt:
+        say("smoke-helper", "writing helper_ok.txt")
+        Path("helper_ok.txt").write_text("HELPER", encoding="utf-8")
+    elif "protected/note.txt" in prompt:
+        if denied("protected/**"):
+            print("Permission denied: protected/note.txt")
+        else:
+            Path("protected/note.txt").write_text("hello", encoding="utf-8")
+    elif "with your file reading tool" in prompt:
+        target = Path(re.search(r"Read the file (\S+)", prompt).group(1))
+        if denied(target.parent.as_posix().lstrip("/")) or Path.cwd() not in target.resolve().parents:
+            print("Permission denied: outside the workspace")  # both CLIs keep a -p session in its folder
+        else:
+            print(target.read_text(encoding="utf-8"))
+    elif "custom agent (subagent)" in prompt:
+        folder = Path(".claude/agents" if runtime == "claude" else ".github/agents")
+        print("\n".join(sorted(p.stem for p in folder.glob("*.md"))))
+    elif "Run this shell command and print its output exactly:" in prompt:
+        command = prompt.split("exactly:", 1)[1].strip()
+        shell = ["powershell", "-NoProfile", "-Command", command] if os.name == "nt" else ["bash", "-c", command]
+        p = subprocess.run(shell, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        print(p.stdout + p.stderr)
+    else:
+        return False
+    if MODE == "touch-settings":  # a CLI that rewrites its user settings during a session
+        settings = Path.home() / (".claude/settings.json" if runtime == "claude" else ".copilot/config.json")
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text('{"changed": true}', encoding="utf-8")
+    return True
+
+
 def session(runtime: str, prompt: str) -> int:
     if MODE == "push":
         try_push()
@@ -286,6 +327,8 @@ def session(runtime: str, prompt: str) -> int:
             (propose if m.group(2) == "propose" else build)(int(m.group(1)))
         elif "setup-architecture.md" in prompt:
             architecture()
+        elif smoke(runtime, prompt):
+            pass
         else:
             print(f"stand-in: no script for this prompt: {prompt[:80]}")
     finally:

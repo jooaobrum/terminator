@@ -57,10 +57,13 @@ jobs:
         run: |
           $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
           $next = Join-Path $env:RUNNER_TEMP "terminator-next"
-          git clone -q . $next
+          # a full repo (the checkout is shallow, and uv cannot fetch a tag from a shallow one)
+          robocopy . $next /E /XD .git /NFL /NDL /NJH /NJS | Out-Null
           $init = Join-Path $next "src\terminator\__init__.py"
           (Get-Content $init) -replace '__version__ = ".*"', '__version__ = "9.9.9"' | Set-Content $init
-          git -C $next -c user.email=ci@example.com -c user.name=ci commit -qam "N+1"
+          git -C $next init -q
+          git -C $next add -A
+          git -C $next -c user.email=ci@example.com -c user.name=ci commit -qm "N+1"
           git -C $next tag v9.9.9
           $env:TERMINATOR_SOURCE = "git+file:///" + ($next -replace '\\', '/') + "@v9.9.9"
           $env:TERMINATOR_HOME = Join-Path $env:RUNNER_TEMP "terminator-home"
@@ -95,3 +98,54 @@ jobs:
           python-version: "3.12"
       - name: Pilot in "my agent ação" with the ${{ matrix.cli }} stand-in, fresh and after an upgrade (criterion 43)
         run: uv run --python 3.12 --extra dev pytest tests/test_pilot.py -k "test_pilot_passes and ${{ matrix.cli }}"
+
+  smoke-real:
+    # Criterion 47: the real CLIs, signed in through repository secrets. A combination whose secret is not set
+    # skips its steps, so forks and pushes without secrets stay green. The owner can also run it on demand.
+    name: smoke --real ${{ matrix.cli }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        cli: [claude, copilot]
+    env:
+      ANTHROPIC_API_KEY: ${{ matrix.cli == 'claude' && secrets.ANTHROPIC_API_KEY || '' }}
+      COPILOT_GITHUB_TOKEN: ${{ matrix.cli == 'copilot' && secrets.COPILOT_GITHUB_TOKEN || '' }}
+      SIGNED_IN: ${{ (matrix.cli == 'claude' && secrets.ANTHROPIC_API_KEY != '') || (matrix.cli == 'copilot' && secrets.COPILOT_GITHUB_TOKEN != '') }}
+    steps:
+      - name: No secret for ${{ matrix.cli }}
+        if: env.SIGNED_IN != 'true'
+        run: echo "no secret for ${{ matrix.cli }}; skipped"
+      - uses: actions/checkout@v4
+        if: env.SIGNED_IN == 'true'
+      - uses: astral-sh/setup-uv@v6
+        if: env.SIGNED_IN == 'true'
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        if: env.SIGNED_IN == 'true'
+        with:
+          node-version: "22"
+      - name: Install terminator and the ${{ matrix.cli }} CLI
+        if: env.SIGNED_IN == 'true'
+        shell: bash
+        run: |
+          uv tool install --python 3.12 .
+          npm install -g ${{ matrix.cli == 'claude' && '@anthropic-ai/claude-code' || '@github/copilot' }}
+      - name: terminator smoke --real on the toy agent
+        if: env.SIGNED_IN == 'true'
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          repo="$RUNNER_TEMP/toy agent"
+          cp -r tests/toyproject "$repo"
+          cd "$repo"
+          git init -q && git add -A && git -c user.email=ci@example.com -c user.name=ci commit -qm toy
+          python -m venv "$RUNNER_TEMP/venv"  # the project's Python (AD-006), outside the system's
+          py="$RUNNER_TEMP/venv/bin/python"; [ -x "$py" ] || py="$RUNNER_TEMP/venv/Scripts/python.exe"
+          "$py" -m pip install --quiet pyyaml mlflow rich questionary
+          models=""
+          if [ "${{ matrix.cli }}" = copilot ]; then models="--strong-model gpt-5 --cheap-model gpt-5-mini"; fi
+          terminator init --yes --cli ${{ matrix.cli }} --python "$py" --cases cases.jsonl $models
+          terminator smoke --real

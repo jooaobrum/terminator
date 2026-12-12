@@ -1,2 +1,182 @@
 # terminator
-Harness for auto improvement
+
+An agent optimizer you install once and run in any agent repo. It improves your agent one round at a time:
+it diagnoses failing cases, proposes changes, builds the ones you approve, and proves them on cases the
+optimizer never sees. It works the same on Windows (PowerShell only, no bash or WSL) and on Ubuntu, with
+**Claude Code CLI** or **GitHub Copilot CLI**.
+
+- [Support](#support)
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Commands](#commands)
+- [What `init` writes](#what-init-writes)
+- [Upgrade, update, remove](#upgrade-update-remove)
+- [Unattended runs and CI](#unattended-runs-and-ci)
+
+## Support
+
+A combination is listed only once a run proved it, and each cell links to that run. A blank cell means it
+has not run yet. Windows is the target of this release and is not listed until its CI pilot passes.
+
+| OS | CLI | stand-in CI (every push) | `smoke --real` (signed in) | one real round (signed in) |
+| --- | --- | --- | --- | --- |
+| Ubuntu | Claude Code CLI | [passed](https://github.com/jooaobrum/terminator/actions/runs/48992351286/job/150689578791) | | |
+| Ubuntu | GitHub Copilot CLI | [passed](https://github.com/jooaobrum/terminator/actions/runs/48992351286/job/150689578849) | | |
+
+- **stand-in CI**: the whole loop (init, pilot, baseline, a round, guard, Ctrl+C) with scripted stand-ins for
+  the two CLIs, on every push (`.github/workflows/ci.yml`).
+- **`smoke --real`**: the real CLI, signed in, accepts the session command, loads the 8 agents, runs the stop
+  hook, blocks a protected edit and a `git push`, and leaves its own settings alone.
+- **one real round**: a full round with a real model on a sample agent, run by the owner; its ledger and
+  `watch` output are attached to issue #1.
+
+## Install
+
+You need Python 3.10 or newer, git, and one agent CLI: [Claude Code CLI](https://docs.claude.com/en/docs/claude-code)
+or [GitHub Copilot CLI](https://github.com/github/copilot-cli), signed in once.
+
+**Windows (PowerShell 5.1 or 7)**
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"   # uv, if you do not have it
+uv tool install git+https://github.com/jooaobrum/terminator
+terminator version
+```
+
+**Ubuntu**
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh   # uv, if you do not have it
+uv tool install git+https://github.com/jooaobrum/terminator
+terminator version
+```
+
+`pipx install git+https://github.com/jooaobrum/terminator` works too. `terminator version` lists the agent CLIs
+it found and whether they are signed in, then the next step.
+
+## Quick start
+
+The steps are the same on both systems; only the prompt differs.
+
+**Windows**
+
+```powershell
+cd C:\src\shop-agent
+terminator init          # questions by selection: CLI, models, your agent's entry point, cases file
+terminator setup         # your agent CLI wires the eval, judges and architecture doc with you
+terminator doctor        # every check green, with the fix for each red one
+terminator pilot         # 2-3 cases, one round, in a throwaway clone
+terminator baseline      # 2 runs per case, labels, splits, frozen test set
+terminator run           # the loop; it stops when it needs your review
+terminator watch         # in a second terminal: live status, and what to do next
+terminator final         # only you: the frozen test set and the full guard set
+```
+
+**Ubuntu**
+
+```bash
+cd ~/src/shop-agent
+terminator init
+terminator setup
+terminator doctor
+terminator pilot
+terminator baseline
+terminator run           # and in another terminal: terminator watch
+terminator final
+```
+
+Every command ends with one `next:` line. The project's own Python runs the harness scripts, your agent and
+your judges (`runtime.python` in `.optimizer/config.yaml`); it needs `pyyaml`, `mlflow`, `rich` and
+`questionary`, and `doctor` prints the install line if one is missing.
+
+## Commands
+
+| Command | What it does | Exit codes |
+| --- | --- | --- |
+| `terminator version` | tool version, Python, OS, the agent CLIs found and signed in, this repo's harness version (`upgrade available` when it differs) | 0 |
+| `terminator init` | writes the harness into this repo (`--yes --cli claude\|copilot` with no prompts; `--strong-model`, `--cheap-model`, `--run-cmd`, `--cases`, `--python`, `--env-setup`, `--adopt`, `--force`, `--relink <id>`) | 0, 2 conflict, 3 not a git repo |
+| `terminator doctor` | every check, each problem with a one-line fix | 0 all ok, 3 any failure |
+| `terminator setup` | opens your agent CLI to wire the eval, dataset and judges (`--eval`, `--dataset`) | 0, 1 |
+| `terminator architecture` | opens your agent CLI to write `.optimizer/architecture.md` (`--docs`) | 0, 1 |
+| `terminator smoke` | checks your agent CLI in a throwaway folder; `--real` also checks the 8 agents, push blocking and your CLI settings | 0, 1 names the check |
+| `terminator pilot` | 2-3 cases and one round in a throwaway clone, with a report (`--ids`, `--force`, `--auto`) | 0, 1, 4, 5 |
+| `terminator baseline` | 2 runs per case, labels, splits, frozen test set (`--force`) | 0, 1, 4, 5 |
+| `terminator run` | the loop, resumed from the ledger (`--auto` approves every proposal; `--yes` stops at a review instead of asking) | 0, 1, 4, 5, 130 |
+| `terminator watch` | live view: status bar, progress, scoreboard, candidates, journal (`--once`, `--ascii`, `--width`) | 0 |
+| `terminator status` | candidates and decisions; `--json` prints one object for CI and other agents | 0, 2 not set up |
+| `terminator logs` | the newest session log (`-n`) | 0 |
+| `terminator final` | the frozen test set and the full guard set on the best candidate (`--candidate`) | 0, 1 |
+| `terminator upgrade` | this repo's harness files to the installed version; your edits stay (`--json`) | 0, 2, 5 |
+| `terminator update` | installs the newest terminator with the installer you used | 0, 5 a run is going, 6 installer unknown |
+| `terminator remove` | deletes what `init` wrote; your own files stay (`--yes`, `--purge-private`) | 0, 2, 3 |
+
+Exit codes: `0` ok, `1` failure, `2` usage, not set up, or conflict, `3` prerequisite missing, `4` a protected
+file or the test set changed, `5` another run holds the run lock, `6` update not possible, `130` interrupted.
+
+## What `init` writes
+
+In the repo, and nothing else. On a repo with a `.gitignore` and no harness yet, `git status --porcelain` shows
+exactly these lines (a repo with no `.gitignore` shows `?? .gitignore` instead of ` M .gitignore`):
+
+With Claude Code CLI:
+
+<!-- init-files:claude -->
+```
+ M .gitignore
+?? .claude/
+?? .optimizer/
+```
+
+With GitHub Copilot CLI:
+
+<!-- init-files:copilot -->
+```
+ M .gitignore
+?? .github/
+?? .optimizer/
+```
+
+- `.optimizer/`: the config, procedures, adapter template, hints, levers, licenses, the pinned scripts, and
+  `terminator.lock` (the version, the CLI and every file terminator manages, with its hash).
+- `.claude/agents/` or `.github/agents/`: the 8 agents (optimizer, analyzer, builder, rationalizer, researcher,
+  trace-summarizer, goal-tree, trajectory-scorer), and the stop hook in `.claude/settings.json` or
+  `.github/hooks/optimizer.json`. Your own keys and hooks in those files stay.
+- `.gitignore`: a block between `# >>> terminator` and `# <<< terminator` (`.optimizer/worktrees/`,
+  `.optimizer/.bin/`). The rest of the file is untouched.
+
+Outside the repo, one private folder holds what the optimizer must never read: the val, guard and test cases,
+their results, the hashes and the traces. It is `%USERPROFILE%\.terminator\<repo>-<id>\` on Windows and
+`~/.terminator/<repo>-<id>/` on Ubuntu, or under `$TERMINATOR_HOME` when set (an absolute path outside the repo).
+
+## Upgrade, update, remove
+
+```bash
+terminator update     # the newest terminator, with uv tool, pipx or pip (on Windows it finishes after exit)
+terminator upgrade    # this repo's harness files to the installed version
+terminator remove     # back to how the repo was; asks before deleting the private folder
+```
+
+`upgrade` replaces each harness file still as terminator wrote it. A file you edited stays as it is, and the new
+version is written next to it as `<name>.terminator-new` for you to compare and merge. `remove` deletes the files
+`init` wrote and you did not edit, restores `.gitignore` and the hook file byte for byte when you did not change
+them (otherwise it takes out only terminator's part), and keeps the private folder unless you ask
+(`--purge-private`).
+
+## Unattended runs and CI
+
+```bash
+terminator init --yes --cli claude --python .venv/bin/python --cases evals/cases.jsonl
+terminator run --yes     # stops with exit 0 when a review needs a person; the round waits for it
+terminator status --json
+```
+
+`status --json` prints one object; its keys are only ever added:
+
+```json
+{"repo": "shop-agent", "cli": "claude", "version": "0.1.0", "state": "awaiting_review", "needs_human": true,
+ "action": "review round 3: 3 proposals", "round": 3, "max_rounds": 6, "best": "c004",
+ "val_net_gain_total": 8, "eta_minutes": 95, "final": null}
+```
+
+`state` is one of `not_set_up`, `running`, `awaiting_review`, `stalled`, `stopped`, `needs_fix`, `finished`,
+`done`: the same status `terminator watch` shows. `needs_human` is true for `awaiting_review` and `needs_fix`.

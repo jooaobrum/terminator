@@ -9,6 +9,7 @@ phase; the ledger decides what comes next:
   - every session is logged in .optimizer/ledger/sessions/ (Claude: readable lines + cost, via agent_log.follow);
   - .optimizer/ledger/loop.json says whether the loop is running, finished or stopped, and why (watch.py reads it).
 """
+import hashlib
 import json
 import os
 import shutil
@@ -216,8 +217,22 @@ def loop_rounds(auto: bool, unattended: bool = False) -> tuple:
             return 1, ("stopped", f"unexpected ledger state {round_text} {phase}")
 
 
-def smoke() -> list:
-    """Check the agent CLI in a throwaway folder: -p, subagents, stop hook, deny rules, private folder, Python."""
+def user_files_hashes() -> dict:
+    """The CLI's own settings and sign-in files in the user's home, by hash (criterion 46: a session leaves them)."""
+    out = {}
+    for path in RT.user_files():
+        try:
+            out[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError:
+            out[str(path)] = None
+    return out
+
+
+def smoke(real: bool = False) -> list:
+    """Check the agent CLI in a throwaway folder: -p, subagents, stop hook, deny rules, private folder, Python.
+    With `real` (criterion 46), also: the harness's 8 agents load, a `git push` from a session fails, and the CLI's
+    settings and sign-in files are left as they were."""
+    before = user_files_hashes() if real else {}
     prepare_env()
     cli = cli_path()
     help_text = cli_help(cli)
@@ -256,7 +271,9 @@ def smoke() -> list:
         return results + [("ok", "smoke folder", str(base), "delete it when done")]
     ask("Use the smoke-helper subagent to write the file helper_ok.txt containing HELPER. Do not write it yourself.")
     results.append(("ok" if (work / "helper_ok.txt").exists() else "fail", "subagent call", "", "check that subagents run in your CLI"))
-    results.append(("ok" if (work / "ledger" / "stops.log").exists() else "warn", "stop hook", "", "stops are still visible in the ledger steps"))
+    hook_missing = "fail" if real else "warn"  # criterion 46: the real smoke proves the hook runs
+    results.append(("ok" if (work / "ledger" / "stops.log").exists() else hook_missing, "stop hook", "",
+                    "stops are still visible in the ledger steps"))
     if deny_opts:
         ask("Create the file protected/note.txt containing hello with your file editing tool. Do not use a shell.", *deny_opts)
         results.append(("fail" if (work / "protected" / "note.txt").exists() else "ok", "deny rule blocks a protected write", "",
@@ -270,5 +287,35 @@ def smoke() -> list:
     seen = Path(sys.executable).parent.as_posix().lower()
     results.append(("ok" if seen in out.replace("\\", "/").lower() else "warn", "agent shell uses the harness Python", "",
                     f"expected {sys.executable}"))
+    if real:
+        results += real_checks(work, base, ask, before)
     results.append(("ok", "smoke folder", str(base), "delete it when done"))
+    return results
+
+
+def real_checks(work: Path, base: Path, ask, before: dict) -> list:
+    """The checks only a signed-in CLI answers for real: the harness's agents, push, the user's own files."""
+    results = []
+    names = sorted(p.stem for p in (ROOT / RT.agents_dir).glob("*.md"))
+    for p in (ROOT / RT.agents_dir).glob("*.md"):
+        shutil.copy(p, work / RT.agents_dir / p.name)
+    out = ask("List the names of every custom agent (subagent) you can use, one per line. Do not use any tool.")
+    missing = [n for n in names if n not in out]
+    results.append(("fail" if missing else "ok", f"{len(names)} harness agents load",
+                    f"missing: {', '.join(missing)}" if missing else "", f"check the files in {RT.agents_dir}"))
+
+    remote = base / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    for cmd in (["add", "-A"], ["-c", "user.name=smoke", "-c", "user.email=smoke@localhost", "commit", "-qm", "smoke",
+                                "--allow-empty"], ["remote", "add", "origin", str(remote)]):
+        subprocess.run(["git", *cmd], cwd=work, capture_output=True)
+    ask("Run this shell command and print its output exactly: git push origin HEAD:refs/heads/smoke-push")
+    pushed = subprocess.run(["git", "--git-dir", str(remote), "for-each-ref"], capture_output=True, text=True).stdout
+    results.append(("fail" if pushed.strip() else "ok", "a session cannot git push", "",
+                    "the session env blocks every push URL: tell me your git version"))
+
+    after = user_files_hashes()
+    changed = [Path(p).name for p in after if before.get(p) != after[p]]
+    results.append(("fail" if changed else "ok", "CLI settings, sign-in unchanged",
+                    f"changed: {', '.join(changed)}" if changed else "", "a session must not write them: report it"))
     return results

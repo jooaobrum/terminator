@@ -244,9 +244,10 @@ def cmd_architecture(args) -> int:
     return open_agent("Follow .optimizer/procedures/setup-architecture.md." + (f" The docs are in {args.docs}." if args.docs else ""))
 
 
-def cmd_smoke(_args) -> int:
-    console.print(banner(f"smoke test of your {LABEL} (about 6 short sessions)"))
-    results = agent_loop.smoke()
+def cmd_smoke(args) -> int:
+    real = getattr(args, "real", False)
+    console.print(banner(f"smoke test of your {LABEL} (about {8 if real else 6} short sessions)"))
+    results = agent_loop.smoke(real=real)
     show_checks(results)
     return 1 if any(r[0] == FAIL for r in results) else 0
 
@@ -401,7 +402,7 @@ def main() -> int:
     p = sub.add_parser("setup", help="the agent CLI wires your eval, dataset and judges")
     p.add_argument("--eval", help="where your eval code is"); p.add_argument("--dataset", help="where your dataset is")
     p = sub.add_parser("architecture", help="the agent CLI writes the architecture document"); p.add_argument("--docs")
-    sub.add_parser("smoke", help="check your agent CLI")
+    p = sub.add_parser("smoke", help="check your agent CLI"); p.add_argument("--real", action="store_true")
     p = sub.add_parser("pilot", help="2-3 cases, one round, throwaway clone")
     p.add_argument("--ids"); p.add_argument("--force", action="store_true"); p.add_argument("--auto", action="store_true")
     p = sub.add_parser("baseline", help="labels, splits, frozen test set"); p.add_argument("--force", action="store_true")

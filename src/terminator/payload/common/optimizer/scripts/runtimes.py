@@ -86,6 +86,12 @@ class Claude:
         }
 
     @staticmethod
+    def user_files() -> list:
+        """Claude Code's own settings and sign-in files in the user's home."""
+        home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+        return [home / "settings.json", home / ".credentials.json"]
+
+    @staticmethod
     def keep_auth(original: dict, env: dict) -> None:
         """Claude signs in with its own login or ANTHROPIC_API_KEY: no git or GitHub credential to keep."""
 
@@ -166,6 +172,11 @@ class Copilot:
             "options": ("--trust-folder", "--no-ask-user", "--deny-tool", "--usage-output-file", "--allow-all-urls"),
             "deny": ["--deny-tool", "write(protected/**)"] if "--deny-tool" in help_text else [],
         }
+
+    @staticmethod
+    def user_files() -> list:
+        """Copilot CLI's own settings and sign-in file in the user's home."""
+        return [Path(os.environ.get("COPILOT_HOME") or Path.home() / ".copilot") / "config.json"]
 
     @staticmethod
     def keep_auth(original: dict, env: dict) -> None:

@@ -15,6 +15,16 @@ AGENTS = {"optimizer", "rationalizer", "analyzer", "builder", "researcher", "tra
 STOP = "python .optimizer/scripts/ledger.py stop-event --loop-only"
 
 
+README = Path(__file__).parent.parent / "README.md"
+
+
+def documented(cli: str) -> list[str]:
+    """The `git status --porcelain` lines the README documents for `init` with this CLI."""
+    text = README.read_text(encoding="utf-8")
+    block = text.split(f"<!-- init-files:{cli} -->", 1)[1].split("```", 2)[1]
+    return [line for line in block.splitlines() if line.strip()]
+
+
 def lock(repo: Path) -> dict:
     return json.loads((repo / ".optimizer/terminator.lock").read_text(encoding="utf-8"))
 
@@ -34,6 +44,8 @@ def test_init_writes_the_harness_and_lists_only_documented_paths(repo, home, run
     assert lock(repo)["cli"] == cli and lock(repo)["schema"] == 1
     tops = {line[3:].split("/")[0] for line in porcelain(repo)}
     assert tops == {".gitignore", ".optimizer", AGENTS_DIR[cli].split("/")[0]}
+    # criterion 5: exactly the README's documented list
+    assert git(repo, "status", "--porcelain").splitlines() == documented(cli)
     assert "nothing changed outside this repo and that folder" in out
     assert "terminator setup" in out and "terminator watch" in out
 

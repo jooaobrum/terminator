@@ -298,7 +298,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("architecture", help="the agent CLI writes the architecture document")
     p.add_argument("--docs", help="where your design docs are")
     p.set_defaults(func=cmd_loop)
-    sub.add_parser("smoke", help="check your agent CLI in a throwaway folder").set_defaults(func=cmd_loop)
+    p = sub.add_parser("smoke", help="check your agent CLI in a throwaway folder")
+    p.add_argument("--real", action="store_true",
+                   help="also: the 8 agents load, a session cannot push, your CLI settings stay (signed-in CLI)")
+    p.set_defaults(func=cmd_loop)
     p = sub.add_parser("pilot", help="2-3 cases, one round, in a throwaway clone")
     p.add_argument("--ids", help="case ids: best two that fail today and one that passes")
     p.add_argument("--force", action="store_true", help="replace the previous pilot clone")

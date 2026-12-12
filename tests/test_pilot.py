@@ -69,8 +69,10 @@ def set_up(run, repo: Path, cli: str) -> None:
     git(repo, "commit", "-qm", "harness")
 
 
-def report(private: Path, repo: Path) -> str:
-    return (private / "pilot" / repo.name / ".optimizer" / "pilot_report.md").read_text(encoding="utf-8")
+def report(private: Path, repo: Path, out: str = "") -> str:
+    path = private / "pilot" / repo.name / ".optimizer" / "pilot_report.md"
+    assert path.exists(), f"no pilot report; the pilot printed:\n{out[-6000:]}"
+    return path.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("cli", ["claude", "copilot"])
@@ -80,7 +82,7 @@ def test_pilot_passes_every_check(toy, run, cli, tmp_path):  # criteria 26, 34, 
     set_up(run, toy, cli)
     code, out = run("pilot", "--ids", IDS, "--auto")
     private = require_private(toy).path
-    text = report(private, toy)
+    text = report(private, toy, out)
     assert code == 0, text + out[-3000:]
     rows = re.findall(r"^\| (PASS|WARN|FAIL) \| (.+?) \|", text, flags=re.M)
     assert len(rows) >= 34, text
@@ -201,6 +203,6 @@ def test_pilot_passes_after_upgrade(toy, run, cli):  # criterion 43
     git(toy, "add", "-A")
     git(toy, "commit", "-qm", "upgrade")
     code, out = run("pilot", "--ids", IDS, "--auto")
-    text = report(require_private(toy).path, toy)
+    text = report(require_private(toy).path, toy, out)
     assert code == 0, text + out[-3000:]
     assert [r for r in re.findall(r"^\| (PASS|WARN|FAIL) \| (.+?) \|", text, flags=re.M) if r[0] != "PASS"] == []
