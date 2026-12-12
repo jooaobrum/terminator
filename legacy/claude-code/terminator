@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# terminator - the command for the whole harness (Claude Code or Copilot edition, Linux / macOS / WSL / Git Bash).
+# On Windows PowerShell use terminator.cmd / terminator.ps1 instead.
+#
+#   ./terminator install     once: puts `terminator` on your PATH (~/.local/bin)
+#   terminator               home screen: checks and the next command to run
+#   terminator --help        all commands
+set -uo pipefail
+
+if [ "${1:-}" = "install" ]; then
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/terminator"
+  mkdir -p "$HOME/.local/bin"
+  ln -sf "$here" "$HOME/.local/bin/terminator" 2>/dev/null || cp "$here" "$HOME/.local/bin/terminator"
+  echo "Installed: $HOME/.local/bin/terminator"
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*) echo "Run: terminator" ;;
+    *) echo "Add it to your PATH, then open a new terminal:  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc" ;;
+  esac
+  exit 0
+fi
+
+root="$(git rev-parse --show-toplevel 2>/dev/null)"
+if [ -z "$root" ] || [ ! -f "$root/.optimizer/scripts/cli.py" ]; then
+  echo "terminator: run it inside a git repository that has the harness (.optimizer/ at its root)."
+  exit 1
+fi
+cd "$root" || exit 1
+
+python=""
+for candidate in "${PYTHON:-}" python3 python; do   # $PYTHON may be "uv run python"
+  [ -n "$candidate" ] || continue
+  python="$($candidate -c 'import sys; print(sys.executable)' 2>/dev/null | tail -1)"
+  [ -n "$python" ] && break
+done
+if [ -z "$python" ]; then
+  echo "Python 3.10+ not found: install it, or set PYTHON."; exit 1
+fi
+if ! "$python" -c "import yaml, mlflow, rich, questionary" 2>/dev/null; then
+  echo "The harness needs pyyaml, mlflow, rich and questionary for $python:"
+  echo "  \"$python\" -m pip install pyyaml mlflow rich questionary     (or: uv add pyyaml mlflow rich questionary)"
+  exit 1
+fi
+exec "$python" .optimizer/scripts/cli.py "$@"

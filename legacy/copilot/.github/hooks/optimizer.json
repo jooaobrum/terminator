@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "agentStop": [
+      {
+        "type": "command",
+        "bash": "python .optimizer/scripts/ledger.py stop-event --loop-only",
+        "powershell": "python .optimizer/scripts/ledger.py stop-event --loop-only",
+        "timeoutSec": 30
+      }
+    ]
+  }
+}

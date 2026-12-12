@@ -1,0 +1,15 @@
+terminator - GitHub Copilot CLI edition (Windows PowerShell, or bash on Linux / macOS)
+
+Most of the harness lives in two hidden folders (names start with a dot):
+  .github/      Copilot agents and the agentStop hook
+  .optimizer/   scripts, procedures, config, levers
+File browsers hide them (Windows Explorer: View > Show > Hidden items).
+
+Windows (PowerShell):
+  Expand-Archive terminator-copilot-windows.zip -DestinationPath .
+  Copy-Item -Recurse -Force .\terminator-copilot-windows\* C:\path\to\your-repo\
+  Copy-Item -Recurse -Force .\terminator-copilot-windows\.github, .\terminator-copilot-windows\.optimizer C:\path\to\your-repo\
+  cd C:\path\to\your-repo
+  .\terminator.cmd install        # once; then open a new PowerShell window
+  terminator                      # checks everything and tells you the next command
+Set the model ids first: replace STRONG_MODEL_ID / CHEAP_MODEL_ID in .github\agents\*.md (ids: /model in copilot).

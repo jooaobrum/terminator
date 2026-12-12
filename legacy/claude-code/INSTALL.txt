@@ -1,0 +1,18 @@
+terminator - Claude Code edition (Windows PowerShell, or bash on Linux / macOS)
+
+Most of the harness lives in two hidden folders (names start with a dot):
+  .claude/      Claude Code agents and the Stop hook
+  .optimizer/   scripts, procedures, config, levers
+File browsers hide them (Windows Explorer: View > Show > Hidden items).
+
+Windows (PowerShell):
+  Expand-Archive terminator-claude-code.zip -DestinationPath .
+  Copy-Item -Recurse -Force .\terminator-claude-code\* C:\path\to\your-repo\
+  Copy-Item -Recurse -Force .\terminator-claude-code\.claude, .\terminator-claude-code\.optimizer C:\path\to\your-repo\
+  cd C:\path\to\your-repo
+  .\terminator.cmd install        # once; then open a new PowerShell window
+  terminator                      # checks everything and tells you the next command
+
+Linux / macOS:
+  unzip terminator-claude-code.zip && cp -r terminator-claude-code/. /path/to/your-repo/
+  cd /path/to/your-repo && ./terminator install && terminator

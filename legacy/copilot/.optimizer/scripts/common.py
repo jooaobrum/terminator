@@ -1,0 +1,202 @@
+"""Small shared helpers: config, JSONL files, hashing, paths and the case runner.
+
+Every script in this folder imports from here, so the rules (where files live,
+how a case is run and retried) are written once.
+"""
+import hashlib
+import json
+import os
+import math
+import random
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]          # repository root
+OPT = ROOT / ".optimizer"
+LEDGER_DIR = OPT / "ledger"
+CANDIDATES_DIR = LEDGER_DIR / "candidates"
+STATE_FILE = LEDGER_DIR / "state.yaml"
+RESULTS_DIR = OPT / "results"
+WORKTREES_DIR = OPT / "worktrees"
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def load_config() -> dict:
+    return yaml.safe_load((OPT / "config.yaml").read_text(encoding="utf-8"))
+
+
+def private_dir(cfg: dict) -> Path:
+    return (ROOT / cfg["paths"]["private_dir"]).resolve()
+
+
+def read_jsonl(path: Path) -> list:
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def write_jsonl(path: Path, rows: list) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+
+
+def append_jsonl(path: Path, rows: list) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+def read_yaml(path: Path) -> dict:
+    return yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def write_yaml(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+
+
+def sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def sha256_protected(cfg: dict) -> dict:
+    """Hash every file under the protected paths (relative path -> sha256)."""
+    hashes = {}
+    for entry in cfg["protected_paths"]:
+        target = ROOT / entry
+        files = sorted(p for p in target.rglob("*") if p.is_file()) if target.is_dir() else [target]
+        for f in files:
+            if f.exists() and "__pycache__" not in f.parts:
+                hashes[str(f.relative_to(ROOT)).replace("\\", "/")] = sha256_file(f)
+    return hashes
+
+
+def git(*args, cwd: Path = ROOT) -> str:
+    out = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if out.returncode != 0:
+        sys.exit(f"git {' '.join(args)} failed: {out.stderr.strip()}")
+    return out.stdout.strip()
+
+
+def load_split(cfg: dict, split: str) -> list:
+    """Load a split and check its hash. train lives in the repo; val/guard/test are private."""
+    if split == "train":
+        return read_jsonl(OPT / "data" / "train.jsonl")
+    pdir = private_dir(cfg)
+    path = pdir / f"{split}.jsonl"
+    hashes = json.loads((pdir / "hashes.json").read_text(encoding="utf-8"))
+    if sha256_file(path) != hashes[f"{split}.jsonl"]:
+        sys.exit(f"Hash mismatch for {split}.jsonl: the frozen dataset was modified. Stop.")
+    return read_jsonl(path)
+
+
+def trace_store_uri(cfg: dict) -> str:
+    """Where the target agent writes its traces: inside the private dir, because a trace holds the question
+    and the answer. Only trace_view.py reads it, and only for train and review runs."""
+    return f"sqlite:///{(private_dir(cfg) / 'traces.db').as_posix()}"
+
+
+def run_cases(cfg: dict, jobs: list) -> list:
+    """Run (candidate_id, agent_root, case, run_idx) jobs in parallel through adapter.run_case.
+
+    Exceptions are retried with exponential backoff. A case that still errors is counted
+    as a failure (passed=False) with the error recorded, never dropped.
+    """
+    sys.path.insert(0, str(OPT))
+    import adapter  # the user's adapter, protected from the optimizer
+
+    ecfg = cfg["eval"]
+    os.environ["OPTIMIZER_TRACE_URI"] = trace_store_uri(cfg)  # the adapter points the agent's tracing here
+
+    def run_one(cid, agent_root, case, run_idx):
+        started = time.time()
+        error = None
+        for attempt in range(ecfg["retries"] + 1):
+            try:
+                out = adapter.run_case(case, Path(agent_root), ecfg["timeout_s"])
+                break
+            except Exception as exc:  # noqa: BLE001 - any failure is recorded, not hidden
+                error = f"{type(exc).__name__}: {exc}"
+                if attempt < ecfg["retries"]:
+                    time.sleep(ecfg["backoff_s"] * (2 ** attempt))
+        else:
+            out = {"verdict": "ERROR", "passed": False, "guidelines_ok": False}
+        return {
+            "candidate": cid,
+            "id": case["id"],
+            "run_idx": run_idx,
+            "verdict": out.get("verdict"),
+            "passed": bool(out.get("passed")),
+            "guidelines_ok": bool(out.get("guidelines_ok")),
+            "answer": out.get("answer"),
+            "trace_id": out.get("trace_id"),
+            "judge_notes": out.get("judge_notes"),
+            "error": error if out.get("verdict") == "ERROR" else None,
+            "latency_s": round(time.time() - started, 1),
+            "at": now(),
+        }
+
+    results = []
+    with ThreadPoolExecutor(max_workers=ecfg["max_workers"]) as pool:
+        futures = [pool.submit(run_one, *job) for job in jobs]
+        for fut in as_completed(futures):
+            r = fut.result()
+            results.append(r)
+            mark = "PASS" if r["passed"] else ("ERROR" if r["error"] else "fail")
+            print(f"  {r['candidate']} {r['id']} run{r['run_idx']}: {mark}", flush=True)
+    return results
+
+
+def log_mlflow(cfg: dict, run_name: str, params: dict, rows: list, artifact_rows: list | None = None):
+    """Log one evaluation to the local MLflow store. Returns the run id (or None if MLflow fails)."""
+    try:
+        import mlflow
+
+        mlflow.set_tracking_uri(cfg["paths"]["mlflow_tracking_uri"])
+        mlflow.set_experiment(cfg["paths"]["mlflow_experiment"])
+        with mlflow.start_run(run_name=run_name) as run:
+            mlflow.log_params(params)
+            n = len(rows)
+            if n:
+                mlflow.log_metric("pass_rate", sum(r["passed"] for r in rows) / n)
+                mlflow.log_metric("guidelines_rate", sum(r["guidelines_ok"] for r in rows) / n)
+                mlflow.log_metric("errors", sum(1 for r in rows if r["error"]))
+                mlflow.log_metric("n", n)
+            if artifact_rows is not None:
+                mlflow.log_text("".join(json.dumps(r) + "\n" for r in artifact_rows), "results.jsonl")
+            return run.info.run_id
+    except Exception as exc:  # noqa: BLE001 - MLflow problems must not stop the loop
+        print(f"  (MLflow logging skipped: {exc})")
+        return None
+
+
+def redact(row: dict) -> dict:
+    """What the optimizer may see for val/guard: pass/fail only, no answer, no judge notes."""
+    return {k: row[k] for k in ("candidate", "id", "run_idx", "passed", "guidelines_ok", "error", "at")}
+
+
+def stratified_sample(rows: list, key, size: int, seed: int) -> list:
+    """Pick `size` rows keeping the proportion of each group given by key(row)."""
+    rng = random.Random(seed)
+    groups = {}
+    for r in rows:
+        groups.setdefault(key(r), []).append(r)
+    picked = []
+    total = len(rows)
+    for _, members in sorted(groups.items()):
+        rng.shuffle(members)
+        picked += members[: math.floor(len(members) * size / total)]
+    leftovers = [r for r in rows if r not in picked]
+    rng.shuffle(leftovers)
+    picked += leftovers[: size - len(picked)]
+    return picked
