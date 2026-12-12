@@ -172,7 +172,7 @@ def tool_screen(text: str, repo: Path, home: Path) -> str:
     text = text.replace(str(repo), "<repo>").replace(str(home), "<home>").replace(sys.executable, "<python>")
     text = re.sub(r"<home>[\\/][\w.-]+-[0-9a-f]{4}", "<private>", text)
     # any other absolute path (a temp folder, or one cut short with … to fit its column)
-    text = re.sub(r"(?<![\w<>.])(/|[A-Za-z]:\\)[^\s│]*( agent\S*)?", "<path>", text).replace("\\", "/")
+    text = re.sub(r"(?<![\w<>.])(/|[A-Za-z]:[\\/])[^\s│]*( agent\S*)?", "<path>", text).replace("\\", "/")
     text = text.replace(f"Python {platform.python_version()}", "Python <x.y.z>").replace(__version__, "<version>")
     text = re.sub(r"(·  )[^·\n]+?(  ·  <repo>|  ·  shop agent)", r"\1<os>\2", text)
     text = text.replace("repo <repo>", "repo <path>")  # the banner cuts a long repo path short (Windows)
