@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from terminator.adapters.base import Adapter, CliInfo
 from terminator.adapters.claude import CLAUDE
+from terminator.adapters.copilot import COPILOT
 
-ADAPTERS: dict[str, Adapter] = {a.name: a for a in (CLAUDE,)}
+ADAPTERS: dict[str, Adapter] = {a.name: a for a in (CLAUDE, COPILOT)}
 
 
 def get(name: str) -> Adapter:

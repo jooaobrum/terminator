@@ -48,3 +48,13 @@ def run(capsys):
         return code, capsys.readouterr().out
 
     return _run
+
+
+@pytest.fixture(params=["claude", "copilot"])
+def cli(request) -> str:
+    """Criterion 17: every init/remove test runs for both CLIs."""
+    return request.param
+
+
+AGENTS_DIR = {"claude": ".claude/agents", "copilot": ".github/agents"}
+HOOK = {"claude": ".claude/settings.json", "copilot": ".github/hooks/optimizer.json"}

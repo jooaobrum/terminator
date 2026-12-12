@@ -93,7 +93,8 @@ def init_done(result) -> None:
     rows = [
         (".optimizer/", "config, procedures, adapter template, hints, scripts"),
         (a.agents_dir + "/", f"{plural(len(agents), 'agent')} ({', '.join(agents)})"),
-        *[(m.path, m.describe) for m in a.merged_json],
+        (a.hook_path, "stop hook"),
+        *[(m.path, m.describe) for m in a.merged_json if m.path != a.hook_path],
         (".gitignore", "+ " + ", ".join(GITIGNORE_ENTRIES)),
         (LOCK_PATH, f"version {result.lock.version}, {plural(len(result.lock.files), 'file')} with hashes"),
     ]
