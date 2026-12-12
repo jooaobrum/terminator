@@ -54,7 +54,7 @@ def _carry_models(template: bytes, current: Optional[bytes]) -> bytes:
     for placeholder in (payload.STRONG, payload.CHEAP):
         for line in [l for l in text.splitlines() if placeholder in l]:
             prefix, suffix = line.split(placeholder, 1)
-            match = re.search(rf"^{re.escape(prefix)}(.+?){re.escape(suffix)}$", old, re.M) if prefix.strip() else None
+            match = re.search(rf"^{re.escape(prefix)}([^\r\n]+?){re.escape(suffix)}\r?$", old, re.M) if prefix.strip() else None
             if match:
                 text = text.replace(line, f"{prefix}{match.group(1)}{suffix}", 1)
     return text.encode("utf-8")

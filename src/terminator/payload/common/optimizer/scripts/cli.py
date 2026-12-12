@@ -182,7 +182,7 @@ def banner(subtitle: str = "") -> Panel:
     info.add_column(style="grey62"); info.add_column()
     info.add_row("", Text(NAME, style="bold white") + Text(f"  agent optimizer · {LABEL}", style="grey62"))
     info.add_row("", Text("improves your agent one round at a time: diagnose, propose, build, prove", style="italic grey70"))
-    info.add_row("repo", Text(str(ROOT), style="cyan"))
+    info.add_row("repo", Text(str(ROOT), style="cyan", no_wrap=True, overflow="ellipsis"))
     if state:
         info.add_row("run", Text(f"round {state.get('current_round')} · best {state.get('best')} · threshold +{state.get('promotion_threshold')}"))
     else:
@@ -264,7 +264,9 @@ def cmd_pilot(args) -> int:
     env = {**os.environ, "OPTIMIZER_PRIVATE_DIR": str(dest_private)}  # the clone's own private folder, never ours
 
     def in_clone(script: str, *extra: str) -> int:
-        return subprocess.run([PY, str(dest / ".optimizer" / "scripts" / script), *extra], cwd=dest, env=env).returncode
+        # stderr joins stdout: a failing step's reason (sys.exit text) stays next to its heading
+        return subprocess.run([PY, str(dest / ".optimizer" / "scripts" / script), *extra], cwd=dest, env=env,
+                              stderr=subprocess.STDOUT).returncode
 
     console.print(Text("\n=== 1/3 baseline (2 runs per case) ===", style="bold cyan"))
     if in_clone("baseline.py") != 0:

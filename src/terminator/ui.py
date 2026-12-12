@@ -302,7 +302,7 @@ def banner(label: str, repo: Optional[Path], run: str, command: str) -> Panel:
     info.add_column()
     info.add_row("", Text.assemble(("terminator", "bold white"), (f"  agent optimizer · {label}", "grey62")))
     info.add_row("", Text("improves your agent one round at a time: diagnose, propose, build, prove", style="italic grey70"))
-    info.add_row("repo", Text(str(repo) if repo else "not inside a repo", style="cyan"))
+    info.add_row("repo", Text(str(repo) if repo else "not inside a repo", style="cyan", no_wrap=True, overflow="ellipsis"))
     info.add_row("run", Text(run))
     info.add_row("", Text(command, style="bold dark_orange"))
     grid = Table.grid(padding=(0, 3))
