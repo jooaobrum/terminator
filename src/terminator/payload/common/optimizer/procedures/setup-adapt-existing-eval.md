@@ -11,7 +11,8 @@ Your job is to wrap what exists, not to rebuild it. The human approves the resul
    (add every helper you create to `protected_paths` in the config).
    Do not edit `.optimizer/scripts/`, `.optimizer/procedures/`, the agent files (`.github/` or `.claude/`) or the run scripts.
    If the contract below cannot be met without changing them, stop and explain why in the report.
-3. Do not run `baseline.py`, `run_optimizer.sh`, `final_eval.py`, `ledger.py rehash` or `terminator rehash`.
+3. Do not run `terminator baseline`, `terminator run`, `terminator final`, `terminator rehash` or the scripts
+   behind them (`baseline.py`, `final_eval.py`, `ledger.py rehash`).
    Never open anything outside this repository (the private folder of the harness lives there).
 4. When something is ambiguous (which dataset, which judge, how to map a field), ask the human.
    Write every assumption you make in the report.
@@ -97,5 +98,6 @@ architecture.md.
 ## Step 8 - Report and stop
 Finish `.optimizer/setup_report.md` with: files created or changed, the mapping table, the parity
 table, excluded rows, assumptions, open questions, and the human's next steps:
-set the model ids in the agent files (`.github/agents/*.md` or `.claude/agents/*.md`), review this report, run the pilot (`./run_pilot.sh`,
-README step 8), commit, then run `baseline.py` themselves. Then stop.
+set the model ids in the agent files (`.github/agents/*.md` or `.claude/agents/*.md`) if `terminator doctor` asks,
+review this report, commit, then run `terminator doctor`, `terminator pilot` and `terminator baseline` themselves.
+Then stop.
