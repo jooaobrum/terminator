@@ -150,7 +150,7 @@ def release_worktrees() -> None:
             Path(gitdir.stdout.strip(), "index.lock").unlink(missing_ok=True)
 
 
-def run_loop(auto: bool) -> int:
+def run_loop(auto: bool, unattended: bool = False) -> int:
     write_loop_status(state="running", started_at=now(), pid=os.getpid(), reason=None, runtime=LABEL)
     beating = threading.Event()
 
@@ -160,7 +160,7 @@ def run_loop(auto: bool) -> int:
     threading.Thread(target=heartbeat, daemon=True).start()
     outcome = ("stopped", "stopped by an error")
     try:
-        code, outcome = loop_rounds(auto)
+        code, outcome = loop_rounds(auto, unattended)
         return code
     except Stop as exc:
         print(exc.reason, file=sys.stderr)
@@ -178,8 +178,9 @@ def run_loop(auto: bool) -> int:
         write_loop_status(state=outcome[0], reason=outcome[1], ended_at=now())
 
 
-def loop_rounds(auto: bool) -> tuple:
-    """Returns (exit code, (final loop state, reason))."""
+def loop_rounds(auto: bool, unattended: bool = False) -> tuple:
+    """Returns (exit code, (final loop state, reason)). Unattended (`run --yes`), a review that needs a person ends
+    the run with exit 0 and the round left `awaiting_review` (criterion 39)."""
     prepare_env()
     if model_placeholders():
         return 1, ("stopped", f"set the models first in {', '.join(model_placeholders())}")
@@ -191,6 +192,9 @@ def loop_rounds(auto: bool) -> tuple:
         round_no = int(round_text)
         if phase in ("propose", "build"):
             run_phase(cli, help_text, round_no, phase)
+        elif phase == "review" and unattended and not auto:
+            print(f"Round {round_no} waits for your review: terminator run in a terminal.")
+            return 0, ("stopped", f"round {round_no} waits for your review")
         elif phase == "review":
             write_loop_status(state="running", waiting_for_you_since=now())
             done = ledger("review", round_no, *(["--auto"] if auto else []), capture=False).returncode == 0

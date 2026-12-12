@@ -213,21 +213,22 @@ def bar(done: int, total: int, width: int = 12, color: str = "green") -> Text:
     return Text("█" * filled, style=color) + Text("░" * (width - filled), style="grey35")
 
 
-def render(width: int = WIDTH):
-    cfg = load_config()
-    state = read_yaml(STATE_FILE)
-    if not state:
-        return panel("No run yet: start with baseline.py, then run_optimizer.", title="agent optimizer")
-    cands = sorted((read_yaml(p) for p in CANDIDATES_DIR.glob("c*.yaml")), key=lambda c: c["id"])
+def all_candidates() -> list:
+    return sorted((read_yaml(p) for p in CANDIDATES_DIR.glob("c*.yaml")), key=lambda c: c["id"])
+
+
+def session_logs() -> list:
+    folder = LEDGER_DIR / "sessions"
+    return sorted(folder.glob("*.log"), key=lambda p: p.stat().st_mtime) if folder.exists() else []
+
+
+def shown_round(state: dict, max_rounds: int) -> tuple:
+    """(round, its ledger entry, header phase): the round the screen is about."""
     r = state["current_round"]
     rnd = state["rounds"].get(r, {})
-    steps = [s["step"] for s in rnd.get("steps", [])]
-    mode = rnd.get("mode") or "normal"
     phase = {"proposing": "PROPOSE", "awaiting_review": "REVIEW", "building": "BUILD", "done": "DONE"}.get(rnd.get("status"), "PROPOSE")
-    max_rounds = cfg["loop"]["max_rounds"]
     if r > max_rounds:  # the loop moved past its last round: show the last one
         r, rnd = max_rounds, state["rounds"].get(max_rounds, {})
-        steps, mode = [s["step"] for s in rnd.get("steps", [])], rnd.get("mode") or "normal"
     if state.get("final"):
         phase = "DONE"  # the final test ran (issue UI defect 3: not FINISHED)
     elif loop_status().get("state") == "finished" or state["current_round"] > max_rounds:
@@ -235,7 +236,52 @@ def render(width: int = WIDTH):
     if phase in ("DONE", "FINISHED") and not rnd.get("steps") and r > 1:  # the ledger opened a round that never ran
         r -= 1
         rnd = state["rounds"].get(r, {})
-        steps, mode = [s["step"] for s in rnd.get("steps", [])], rnd.get("mode") or "normal"
+    return r, rnd, phase
+
+
+# Door 4: `status --json` names the same status the watch bar shows. Keys are only ever added.
+JSON_STATES = {"RUNNING": "running", "YOUR TURN": "awaiting_review", "STALLED?": "stalled", "STOPPED": "stopped",
+               "NEEDS A FIX": "needs_fix", "FINISHED": "finished", "DONE": "done"}
+
+
+def status_object() -> dict:
+    """The door 4 object (screen 14), for CI and other agents."""
+    cfg = load_config()
+    lock_file = OPT / "terminator.lock"
+    lock = json.loads(lock_file.read_text(encoding="utf-8")) if lock_file.exists() else {}
+    max_rounds = cfg["loop"]["max_rounds"]
+    out = {"repo": ROOT.name, "cli": lock.get("cli"), "version": lock.get("version"), "state": "not_set_up",
+           "needs_human": False, "action": "terminator baseline", "round": None, "max_rounds": max_rounds,
+           "best": None, "val_net_gain_total": 0, "eta_minutes": None, "final": None}
+    state = read_yaml(STATE_FILE)
+    if not state:  # set up, but no baseline yet: nothing to watch
+        return out
+    cands = all_candidates()
+    r, rnd, _ = shown_round(state, max_rounds)
+    status, headline, action, _ = decide_status(cfg, state, rnd, r, max_rounds, cands, session_logs())
+    key = JSON_STATES[status]
+    if key == "awaiting_review":  # door 4's literal: what to review, not where to answer
+        n = sum(1 for c in cands if c["round"] == r and c["status"] == "proposed")
+        action = f"review round {r}: {n} proposal{'s' * (n != 1)}"
+    estimate = eta(state, r, max_rounds) if key in ("running", "stalled", "stopped", "awaiting_review") else None
+    won = [c for c in cands if c["status"] == "promoted" and c.get("round")]
+    out.update(state=key, needs_human=key in ("awaiting_review", "needs_fix"), action=action.removeprefix("next: "),
+               round=r, best=state["best"],
+               val_net_gain_total=sum(((c.get("eval", {}).get("val") or {}).get("net_gain") or 0) for c in won),
+               eta_minutes=round(estimate[0] / 60) if estimate else None, final=state.get("final"))
+    return out
+
+
+def render(width: int = WIDTH):
+    cfg = load_config()
+    state = read_yaml(STATE_FILE)
+    if not state:
+        return panel("No run yet: start with baseline.py, then run_optimizer.", title="agent optimizer")
+    cands = all_candidates()
+    max_rounds = cfg["loop"]["max_rounds"]
+    r, rnd, phase = shown_round(state, max_rounds)
+    steps = [s["step"] for s in rnd.get("steps", [])]
+    mode = rnd.get("mode") or "normal"
 
     # Header: logo | name, round, latest activity, why this mode | clock.
     last_at = rnd["steps"][-1]["at"] if rnd.get("steps") else None
@@ -316,7 +362,7 @@ def render(width: int = WIDTH):
         health.add_row("cost", Text(f"${sum(c for c in costs if isinstance(c, (int, float))):.2f}", style="bold"))
     health.add_row("splits", Text(" ".join(f"{k} {v}" for k, v in sizes.items() if k != "flaky")))
 
-    logs = sorted((LEDGER_DIR / "sessions").glob("*.log"), key=lambda p: p.stat().st_mtime) if (LEDGER_DIR / "sessions").exists() else []
+    logs = session_logs()
     now_line = latest_activity(logs) if rnd.get("status") in ("proposing", "building") else None
     middle = Table.grid(expand=True, padding=(0, 1))
     middle.add_column(ratio=3); middle.add_column(ratio=2)

@@ -23,6 +23,7 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from common import LEDGER_DIR, OPT, ROOT, STATE_FILE, load_config, private_dir, read_yaml, test_set_changed
@@ -309,7 +310,7 @@ def cmd_run(args) -> int:
                       "Restore it; only terminator baseline --force records a new one.")
         return 4
     console.print(banner("optimization loop · terminator watch in a second terminal shows it live"))
-    return agent_loop.run_loop(auto=args.auto)
+    return agent_loop.run_loop(auto=args.auto, unattended=args.yes)
 
 
 def cmd_watch(args) -> int:
@@ -318,7 +319,13 @@ def cmd_watch(args) -> int:
     return sh([PY, str(OPT / "scripts" / "watch.py"), "--logo", args.logo, *extra])
 
 
-def cmd_status(_args) -> int:
+def cmd_status(args) -> int:
+    if args.json:  # door 4: exactly one JSON object, nothing else on stdout
+        import watch
+        if args.at:  # a fixed clock, for tests
+            watch._fixed_now = datetime.fromisoformat(args.at).timestamp()
+        print(json.dumps(watch.status_object(), indent=2, ensure_ascii=False))
+        return 0
     console.print(banner("status"))
     if not read_yaml(STATE_FILE):
         console.print("No run yet: terminator baseline")
@@ -363,6 +370,8 @@ def run_next(code: int) -> str:
     state = read_yaml(STATE_FILE) or {}
     if status.get("state") == "finished":
         return "terminator final" if state.get("best", "c000") != "c000" else "nothing needed: read .optimizer/lessons/"
+    if (state.get("rounds", {}).get(state.get("current_round"), {}) or {}).get("status") == "awaiting_review":
+        return "terminator run in a terminal, to review the proposals"
     return "terminator run (review the proposals)"
 
 
@@ -396,10 +405,12 @@ def main() -> int:
     p.add_argument("--ids"); p.add_argument("--force", action="store_true"); p.add_argument("--auto", action="store_true")
     p = sub.add_parser("baseline", help="labels, splits, frozen test set"); p.add_argument("--force", action="store_true")
     p = sub.add_parser("run", help="the optimization loop"); p.add_argument("--auto", action="store_true")
+    p.add_argument("--yes", action="store_true", help="no prompts: stop at a review, leaving it for a person")
     p = sub.add_parser("watch", help="live view"); p.add_argument("--logo", choices=sorted(LOGOS), default="skull")
     p.add_argument("--once", action="store_true"); p.add_argument("--ascii", action="store_true"); p.add_argument("--width", type=int)
     p.add_argument("--at", help=argparse.SUPPRESS)
-    sub.add_parser("status", help="candidates and decisions")
+    p = sub.add_parser("status", help="candidates and decisions"); p.add_argument("--json", action="store_true")
+    p.add_argument("--at", help=argparse.SUPPRESS)
     p = sub.add_parser("logs", help="newest session log"); p.add_argument("-n", type=int, default=40)
     p = sub.add_parser("final", help="final test + guard check"); p.add_argument("--candidate")
     args = parser.parse_args()
@@ -410,7 +421,7 @@ def main() -> int:
         code = commands[args.cmd](args)
     except KeyboardInterrupt:
         code = 130
-    if args.cmd in NEXT:
+    if args.cmd in NEXT and not getattr(args, "json", False):
         print_next(NEXT[args.cmd](code))
     return code
 

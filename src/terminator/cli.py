@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 from typing import Optional
@@ -175,10 +176,20 @@ def _forwarded(args) -> list[str]:
     return out
 
 
+def not_set_up(root: Path) -> dict:
+    """Door 4's object for a repo `terminator init` has not set up."""
+    return {"repo": root.name, "cli": None, "version": None, "state": "not_set_up", "needs_human": False,
+            "action": "terminator init", "round": None, "max_rounds": None, "best": None, "val_net_gain_total": 0,
+            "eta_minutes": None, "final": None}
+
+
 def cmd_loop(args) -> int:
     """setup, architecture, smoke, pilot, baseline, run, watch, status, logs, final: the repo's pinned scripts run
     them in the project's Python, with the private folder from door 3 (AD-006)."""
     root = require_root(Path.cwd())
+    if getattr(args, "json", False) and lockmod.read(root) is None:  # door 4 before init: still one JSON object
+        print(json.dumps(not_set_up(root), indent=2))
+        return USAGE
     lockmod.require(root)
     private = require_private(root)
     setting = config_value(root, "runtime", "python") or "python"
@@ -256,6 +267,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_loop)
     p = sub.add_parser("run", help="the optimization loop (resumes from the ledger)")
     p.add_argument("--auto", action="store_true", help="approve every proposal without asking")
+    p.add_argument("--yes", action="store_true", help="no prompts: a review that needs a person ends the run (exit 0)")
     p.set_defaults(func=cmd_loop)
     p = sub.add_parser("watch", help="live view of the run")
     p.add_argument("--once", action="store_true", help="draw once and exit")
@@ -263,7 +275,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--width", type=int, help="draw for this many columns")
     p.add_argument("--at", help=argparse.SUPPRESS)  # a fixed clock, for snapshots
     p.set_defaults(func=cmd_loop)
-    sub.add_parser("status", help="candidates and decisions").set_defaults(func=cmd_loop)
+    p = sub.add_parser("status", help="candidates and decisions")
+    p.add_argument("--json", action="store_true", help="one JSON object for CI and other agents (door 4)")
+    p.add_argument("--at", help=argparse.SUPPRESS)  # a fixed clock, for tests
+    p.set_defaults(func=cmd_loop)
     p = sub.add_parser("logs", help="the newest session log")
     p.add_argument("-n", type=int, help="lines to show (default 40)")
     p.set_defaults(func=cmd_loop)
