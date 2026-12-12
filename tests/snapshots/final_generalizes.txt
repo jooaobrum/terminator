@@ -1,0 +1,8 @@
+Final eval of c007: 15 test + 12 guard cases
+  test pass rate: baseline 53% → c007 80%   (+4 cases, 0 lost)
+  guidelines on test: 71% → 88%
+  guard: 12/12 pass, 0 regressions
+
+Generalizes: merge the branch after reviewing the diff.
+  branch: optimizer/c007   diff: git diff main...optimizer/c007
+next: git diff main...optimizer/c007

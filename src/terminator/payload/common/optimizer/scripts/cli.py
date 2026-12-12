@@ -35,11 +35,15 @@ try:
 except ImportError:
     sys.exit("terminator needs rich: pip install rich (or uv add rich)")
 
-from watch import LOGOS, NAME, logo  # noqa: E402  (same logo as the live view)
+from watch import LOGOS, NAME, AsciiStream, logo, use_ascii, wants_ascii  # noqa: E402  (same logo as the live view)
 import agent_loop  # noqa: E402
 from runtimes import AGENTS_DIR, CLI, HOOK_PATH, LABEL, RT, SPEC, hook_installed, signed_in  # noqa: E402
 
-console = Console()
+if wants_ascii():  # criterion 62: the same ASCII marks as terminator's own screens
+    use_ascii()
+    console = Console(file=AsciiStream(sys.stdout))
+else:
+    console = Console()
 PY = os.environ.get("PYTHON", sys.executable)
 OK, WARN, FAIL = "ok", "warn", "fail"
 MARK = {OK: Text("✓", style="bold green"), WARN: Text("!", style="bold yellow"), FAIL: Text("✗", style="bold red")}
@@ -309,7 +313,9 @@ def cmd_run(args) -> int:
 
 
 def cmd_watch(args) -> int:
-    return sh([PY, str(OPT / "scripts" / "watch.py"), "--logo", args.logo, *(["--once"] if args.once else [])])
+    extra = [*(["--once"] if args.once else []), *(["--ascii"] if args.ascii else []),
+             *(["--width", str(args.width)] if args.width else []), *(["--at", args.at] if args.at else [])]
+    return sh([PY, str(OPT / "scripts" / "watch.py"), "--logo", args.logo, *extra])
 
 
 def cmd_status(_args) -> int:
@@ -337,13 +343,45 @@ def cmd_final(args) -> int:
     state = read_yaml(STATE_FILE)
     if not state:
         console.print("No run yet.")
+        print_next("terminator baseline")
         return 1
     cid = args.candidate or state["best"]
     if cid == "c000":
         console.print("No candidate beat the baseline: nothing to check. Read .optimizer/lessons/.")
+        print_next("nothing needed")
         return 0
-    console.print(banner(f"final check of {cid}: test set + full guard"))
     return sh([PY, str(OPT / "scripts" / "final_eval.py"), "--candidate", cid])
+
+
+def run_next(code: int) -> str:
+    if code == 4:
+        return "restore the protected file or the test set (or ledger.py rehash if you changed it), then terminator run"
+    if code != 0:
+        return "terminator run (continues from the ledger)"
+    loop = LEDGER_DIR / "loop.json"
+    status = json.loads(loop.read_text(encoding="utf-8")) if loop.exists() else {}
+    state = read_yaml(STATE_FILE) or {}
+    if status.get("state") == "finished":
+        return "terminator final" if state.get("best", "c000") != "c000" else "nothing needed: read .optimizer/lessons/"
+    return "terminator run (review the proposals)"
+
+
+NEXT = {  # criterion 65: every command ends with one next step (doctor, final and the home screen print their own)
+    "setup": lambda code: "terminator architecture" if code == 0 else "terminator setup (it picks up where it stopped)",
+    "architecture": lambda code: "terminator doctor" if code == 0 else "terminator architecture",
+    "smoke": lambda code: "terminator pilot" if code == 0 else "fix the lines marked ✗ above, then terminator smoke",
+    "pilot": lambda code: "terminator baseline" if code == 0 else "fix the FAIL lines of the report, then terminator pilot --force",
+    "baseline": lambda code: ("terminator run   and in another terminal:  terminator watch" if code == 0 else
+                              "restore the test set from your backup (or terminator baseline --force)" if code == 4 else
+                              "fix the error above, then terminator baseline"),
+    "run": run_next,
+    "status": lambda code: "terminator watch",
+    "logs": lambda code: "terminator watch",
+}
+
+
+def print_next(step: str) -> None:
+    console.print(Text.assemble(("next: ", "grey70"), (step, "bold")))
 
 
 def main() -> int:
@@ -359,7 +397,8 @@ def main() -> int:
     p = sub.add_parser("baseline", help="labels, splits, frozen test set"); p.add_argument("--force", action="store_true")
     p = sub.add_parser("run", help="the optimization loop"); p.add_argument("--auto", action="store_true")
     p = sub.add_parser("watch", help="live view"); p.add_argument("--logo", choices=sorted(LOGOS), default="skull")
-    p.add_argument("--once", action="store_true")
+    p.add_argument("--once", action="store_true"); p.add_argument("--ascii", action="store_true"); p.add_argument("--width", type=int)
+    p.add_argument("--at", help=argparse.SUPPRESS)
     sub.add_parser("status", help="candidates and decisions")
     p = sub.add_parser("logs", help="newest session log"); p.add_argument("-n", type=int, default=40)
     p = sub.add_parser("final", help="final test + guard check"); p.add_argument("--candidate")
@@ -368,9 +407,12 @@ def main() -> int:
                 "smoke": cmd_smoke, "pilot": cmd_pilot, "baseline": cmd_baseline, "run": cmd_run, "watch": cmd_watch,
                 "status": cmd_status, "logs": cmd_logs, "final": cmd_final}
     try:
-        return commands[args.cmd](args)
+        code = commands[args.cmd](args)
     except KeyboardInterrupt:
-        return 130
+        code = 130
+    if args.cmd in NEXT:
+        print_next(NEXT[args.cmd](code))
+    return code
 
 
 if __name__ == "__main__":

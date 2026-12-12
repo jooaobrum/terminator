@@ -151,9 +151,35 @@ def trace_store_uri(cfg: dict) -> str:
     return f"sqlite:///{(private_dir(cfg) / 'traces.db').as_posix()}"
 
 
-def run_cases(cfg: dict, jobs: list) -> list:
+# Criterion 62: the ASCII form of every mark, for a console that cannot encode them (terminator sets
+# TERMINATOR_ASCII=1 for the scripts it starts when its own console needed it).
+ASCII = str.maketrans({"✓": "v", "✗": "x", "◉": "*", "○": "o", "·": ".", "█": "#", "░": "-", "→": ">", "▲": "^",
+                       "▼": "v", "■": "=", "●": "*", "…": ".", "≥": ">", "≤": "<", "–": "-", "▁": ".", "▂": ".",
+                       "▃": ":", "▄": ":", "▅": "=", "▆": "=", "▇": "#", "▀": " ", "╭": "+", "╮": "+", "╰": "+",
+                       "╯": "+", "─": "-", "│": "|", "━": "-", "┌": "+", "┐": "+", "└": "+", "┘": "+", "├": "+",
+                       "┤": "+", "┬": "+", "┴": "+", "┼": "+"})
+
+
+def ascii_wanted() -> bool:
+    return os.environ.get("TERMINATOR_ASCII") == "1"
+
+
+def plain(text: str) -> str:
+    """Text for print(): the marks turned into ASCII when the console needs it."""
+    return text.translate(ASCII) if ascii_wanted() else text
+
+
+def progress_line(done: int, total: int, started: float, width: int = 32) -> str:
+    """Screen 06: `running ████░░ 120/120 runs · 14 min`."""
+    filled = round(width * done / total) if total else width
+    minutes = int((time.time() - started) // 60)
+    return plain(f"  running  {'█' * filled}{'░' * (width - filled)}  {done}/{total} runs \u00b7 {minutes} min")
+
+
+def run_cases(cfg: dict, jobs: list, progress: bool = False) -> list:
     """Run (candidate_id, agent_root, case, run_idx) jobs in parallel through adapter.run_case.
 
+    With `progress`, one progress line replaces the line per run (redrawn in place on a terminal).
     Exceptions are retried with exponential backoff. A case that still errors is counted
     as a failure (passed=False) with the error recorded, never dropped.
     """
@@ -191,14 +217,20 @@ def run_cases(cfg: dict, jobs: list) -> list:
             "at": now(),
         }
 
-    results = []
+    results, started = [], time.time()
     with ThreadPoolExecutor(max_workers=ecfg["max_workers"]) as pool:
         futures = [pool.submit(run_one, *job) for job in jobs]
         for fut in as_completed(futures):
             r = fut.result()
             results.append(r)
+            if progress:
+                if sys.stdout.isatty():
+                    print("\r" + progress_line(len(results), len(jobs), started), end="", flush=True)
+                continue
             mark = "PASS" if r["passed"] else ("ERROR" if r["error"] else "fail")
             print(f"  {r['candidate']} {r['id']} run{r['run_idx']}: {mark}", flush=True)
+    if progress:
+        print(("\r" if sys.stdout.isatty() else "") + progress_line(len(results), len(jobs), started), flush=True)
     return results
 
 

@@ -18,7 +18,47 @@ from terminator.adapters import CliInfo
 from terminator.core.errors import TerminatorError
 
 WIDTH = None if sys.stdout.isatty() or os.environ.get("COLUMNS") else 110  # 110 columns when not a terminal
-console = Console(highlight=False, width=WIDTH)
+
+# Criterion 62: a console that cannot encode the marks, the box drawing or the logo gets ASCII instead.
+ASCII = str.maketrans({"✓": "v", "✗": "x", "◉": "*", "○": "o", "·": ".", "→": ">", "…": ".", "–": "-", "━": "-",
+                       "╭": "+", "╮": "+", "╰": "+", "╯": "+", "─": "-", "│": "|", "┌": "+", "┐": "+", "└": "+",
+                       "┘": "+", "├": "+", "┤": "+", "┬": "+", "┴": "+", "┼": "+", "▀": " ", "▄": " ", "█": "#"})
+SAMPLE = "✓✗◉·→╭─╮│╰╯▀▄"
+
+
+def can_encode(encoding: Optional[str]) -> bool:
+    try:
+        SAMPLE.encode(encoding or "ascii")
+        return True
+    except (UnicodeEncodeError, LookupError):
+        return False
+
+
+class AsciiStream:
+    """Writes to the real stream with every mark it cannot encode turned into ASCII."""
+
+    def __init__(self, stream) -> None:
+        self.stream = stream
+        self.encoding = getattr(stream, "encoding", None) or "ascii"
+
+    def write(self, text: str) -> int:
+        text = text.translate(ASCII).encode(self.encoding, "replace").decode(self.encoding)
+        return self.stream.write(text)
+
+    def flush(self) -> None:
+        self.stream.flush()
+
+    def isatty(self) -> bool:
+        return self.stream.isatty()
+
+    def fileno(self) -> int:
+        return self.stream.fileno()
+
+
+ascii_only = os.environ.get("TERMINATOR_ASCII") == "1" or not can_encode(getattr(sys.stdout, "encoding", None))
+console = Console(highlight=False, width=WIDTH, file=AsciiStream(sys.stdout) if ascii_only else None)
+if ascii_only:
+    os.environ["TERMINATOR_ASCII"] = "1"  # the pinned scripts it starts draw ASCII too
 OK, BAD, WARN = "✓", "✗", "!"
 
 
@@ -152,6 +192,7 @@ def remove_done(result) -> None:
     elif result.private_deleted:
         console.print(Text.assemble(("private folder deleted: ", "grey70"), (show_path(result.private), "cyan")))
     console.print(Text.assemble((f"{OK} ", "green"), ("removed · git status shows only your own changes", "bold")))
+    console.print(Text.assemble(("next: ", "grey70"), ("nothing needed", "bold")))
 
 
 # --- errors -----------------------------------------------------------------------------------------------
@@ -161,7 +202,7 @@ def error(exc: TerminatorError) -> None:
     for line in exc.details:
         console.print(Text(f"  {line}", style="grey70"))
     if exc.fix:
-        console.print(Text.assemble(("  → ", "yellow"), (exc.fix, "yellow")))
+        console.print(Text.assemble(("next: ", "grey70"), (exc.fix, "bold yellow")))
 
 
 # --- banner (screens 02, 04, 05) -----------------------------------------------------------------------------
@@ -189,6 +230,8 @@ SKULL = [
 
 def logo() -> Text:
     """The same pixel skull as the watch screen (two pixel rows per text line)."""
+    if ascii_only:
+        return Text("[ T-800 ]", style="bold cyan")
     out = Text(no_wrap=True)
     for top, bottom in zip(SKULL[0::2], SKULL[1::2]):
         for a, b in zip(top, bottom):

@@ -1,0 +1,35 @@
+╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│  ▄▄▀▀▀▀▀▀▄▄  terminator  agent optimizer · GitHub Copilot CLI  │
+│  ▄▀▀▀▀▀▀▀▀▀▀▀▀▄  improves your agent one round at a time: diagnose, propose, build, prove  │
+│ ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄  repo <repo>  │
+│ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  run  no baseline yet  │
+│ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  doctor  │
+│  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │
+│  ▀▀▀▀▀▀▀▀▀▀  │
+│  ▀▀▀▀▀▀▀▀▀▀  │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ checks ───────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ✓ Python packages  <python>  │
+│ ✓ git repository  <path>  │
+│ ✓ working tree committed  clean  │
+│ ✓ GitHub Copilot CLI  GitHub Copilot CLI 1.0.125.  │
+│ ✓ signed in  │
+│ ✓ agents in .github/agents  8 of 8  │
+│ ✗ models set in the agent files  analyzer.md, builder.md, goal-tree.md, optimizer.md, rationaliz… │
+│  → replace STRONG_MODEL_ID <path> CHEAP_MODEL_ID in .github/agents (ids: <path> in copilot)  │
+│ ✓ stop hook (.github/hooks/optimizer.json)  │
+│ ✓ private folder outside the repo  <path>  │
+│ ✗ cases (adapter.load_cases)  file not found: cases.jsonl  │
+│  → terminator setup  (or write .optimizer/data/cases.jsonl)  │
+│ ✗ adapter wired (your agent + judges)  still the template  │
+│  → terminator setup  (the agent wires your eval, dataset and judges, then checks parity)  │
+│ ! architecture document  missing  │
+│  → terminator architecture  │
+│ ! hints.md (context, domain hints, ideas) only the template  │
+│  → edit .optimizer/hints.md: what the agent is for, domain hints D1.., ideas H1..  │
+│ ! baseline  not run yet  │
+│  → terminator pilot, then terminator baseline  │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ next ─────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ replace STRONG_MODEL_ID <path> CHEAP_MODEL_ID in .github/agents (ids: <path> in copilot)  │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

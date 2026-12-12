@@ -1,0 +1,55 @@
+╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│    ▄▄▀▀▀▀▀▀▄▄     terminator  agent optimizer  ·  shop-agent                                      11:37:02 │
+│  ▄▀▀▀▀▀▀▀▀▀▀▀▀▄   round 3 of 6  █████████░░░░░░░░░   FINISHED   normal                    last step 6m ago │
+│ ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄  no agent session running                                                       best c011 │
+│ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                                                                                           │
+│ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                                                                                           │
+│  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀   propose ✓ select  ✓ parent  ✓ diagnose  ✓ propose  ✓ review                              │
+│    ▀▀▀▀▀▀▀▀▀▀     build   ✓ build  ✓ train  ✓ val  ✓ guard  ✓ decide  ✓ lessons                            │
+│    ▀▀▀▀▀▀▀▀▀▀                                                                                              │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│   FINISHED    stopped: no promotion in 2 rounds  →  next: terminator final                                 │
+│               best c011 · 3 changes kept · train fixed 16/17 · val +19                                     │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ progress ────────────────────────────────────────────────────╮ ╭─ run ────────────────────────────────────╮
+│ best         c011  Customers metric counts distinct customers │ │ relaunches 0                             │
+│ train fixed  ███████████░ 16/17                               │ │ last stop  none yet                      │
+│ val net gain +19  (promotion needs ≥ +3 per round)            │ │ sessions   1                             │
+│ rounds        r1 ▲+11  r2 ▲+4  r3 ▲+4                         │ │ cost       $7.60                         │
+╰───────────────────────────────────────────────────────────────╯ │ splits     test 15 train 17 val 17 guard │
+                                                                  │            11                            │
+                                                                  ╰──────────────────────────────────────────╯
+╭─ scoreboard ───────────────────────────────────────────────────────────────────────────────────────────────╮
+│   round       mode         tried      kept      train fixed             val gain       rules      cost     │
+│   1           normal       1          c001      ████░░░░░░ 7/17         +11            +5         $3.40    │
+│   2           normal       2          c004      ██████░░░░ 11/17        +4             +4         $2.80    │
+│   3           normal       3          c011      █████████░ 16/17        +4             –          $1.40    │
+│                                                                                                            │
+│ trend  train fixed 0 → 7 → 11 → 16    ▃▅█   ·   still improving   ·   stops after 2 rounds without         │
+│ promotion                                                                                                  │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ candidates · round 3 ─────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                            │
+│  candidate                  proposed   approved   built   train   phases    val     guard       result     │
+│  ────────────────────────────────────────────────────────────────────────────────────────────────────────  │
+│  c010 Refund share rende…      ✓          ✓         ✓      1/2    +0.14      ·        ·        refused     │
+│  c011 Customers metric c…      ✓          ✓         ✓      5/5    +0.16    +4/3    0 regr.     PROMOTED    │
+│  c012 One number-formatt…      ✓          ✗         ·       ·       ·        ·        ·      you rejected  │
+│  c001 Convert Paris-loca…      ✓          ✓         ✓      7/7      ·      +11/3   0 regr.     PROMOTED    │
+│  c004 Revenue metric net…      ✓          ✓         ✓      4/4    +0.33    +4/3    0 regr.     PROMOTED    │
+│                                                                                                            │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ decision journal (newest first) ──────────────────────────────────────────────────────────────────────────╮
+│                                                                                                            │
+│  when       decision   on     by            why                                                            │
+│  ────────────────────────────────────────────────────────────────────────────────────────────────────────  │
+│  r3 11:30   refused    c010   optimizer     val net +2 < +3 (only 2 share cases on val)                    │
+│  r3 11:17   promoted   c011   val + guard   +4 on val, 0 regressions                                       │
+│  r3 11:17   rejected   c012   you           "too wide for now"                                             │
+│  r3 11:10   approved   c010   you                                                                          │
+│  r3 11:10   approved   c011   you                                                                          │
+│  r2 10:01   refused    c005   val gate      +2 on val, needs +3                                            │
+│                                                                                                            │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+○ no agent session running · terminator logs shows the last one

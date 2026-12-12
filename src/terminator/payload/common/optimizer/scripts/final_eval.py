@@ -10,6 +10,7 @@ import argparse
 import json
 import sys
 
+from screens import current_branch, final_report
 from common import (
     CANDIDATES_DIR, ROOT, STATE_FILE, append_jsonl, load_config, load_split, log_mlflow, now, private_dir,
     read_jsonl, read_yaml, run_cases, write_yaml,
@@ -18,6 +19,8 @@ from common import (
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("--candidate", required=True)
 args = parser.parse_args()
+
+
 
 if not sys.stdin.isatty():
     sys.exit("final_eval.py is for a human at the terminal, not for the optimizer.")
@@ -62,8 +65,4 @@ state["final"] = verdict
 write_yaml(STATE_FILE, state)
 log_mlflow(cfg, f"{args.candidate}-final", {"candidate": args.candidate, "split": "test+guard"}, results)
 
-print(json.dumps(verdict, indent=1))
-print("\nGeneralizes: merge the branch after reviewing the diff." if verdict["generalizes"]
-      else "\nDoes NOT generalize: do not merge. Record why in lessons/harness-lessons.md.")
-if guard_fails:
-    print(f"Guard cases failing once: {guard_fails}. Rerun them before merging (single runs are noisy).")
+print(final_report(verdict, len(test), mine_guard, current_branch()))

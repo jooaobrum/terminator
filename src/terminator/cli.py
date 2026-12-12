@@ -259,6 +259,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_loop)
     p = sub.add_parser("watch", help="live view of the run")
     p.add_argument("--once", action="store_true", help="draw once and exit")
+    p.add_argument("--ascii", action="store_true", help="ASCII marks and boxes (automatic where the console needs it)")
+    p.add_argument("--width", type=int, help="draw for this many columns")
+    p.add_argument("--at", help=argparse.SUPPRESS)  # a fixed clock, for snapshots
     p.set_defaults(func=cmd_loop)
     sub.add_parser("status", help="candidates and decisions").set_defaults(func=cmd_loop)
     p = sub.add_parser("logs", help="the newest session log")

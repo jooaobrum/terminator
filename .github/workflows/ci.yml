@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+env:
+  PYTHONUTF8: "1"  # UTF-8 consoles on Windows too (criterion 38); the ASCII fallback has its own tests
+
 jobs:
   test:
     name: ${{ matrix.os }} / py${{ matrix.python }}

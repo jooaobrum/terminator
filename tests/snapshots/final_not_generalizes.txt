@@ -1,0 +1,8 @@
+Final eval of c007: 15 test + 12 guard cases
+  test pass rate: baseline 53% → c007 80%   (+4 cases, 0 lost)
+  guidelines on test: 71% → 88%
+  guard: 12/12 pass, 1 regression
+
+Does NOT generalize: do not merge. Record why in .optimizer/lessons/harness-lessons.md.
+  guard cases failing once: g04 (rerun them before merging)
+next: nothing to merge; read .optimizer/lessons/

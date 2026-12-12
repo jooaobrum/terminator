@@ -13,6 +13,7 @@ import sys
 import time
 from datetime import datetime, timezone
 
+from common import ASCII, ascii_wanted
 from common import (
     CANDIDATES_DIR, LEDGER_DIR, OPT, RESULTS_DIR, ROOT, STATE_FILE, load_config, private_dir, read_jsonl, read_yaml,
     guarded_changes,
@@ -38,6 +39,66 @@ STATUS_STYLE = {"proposed": "dim", "approved": "blue", "built": "cyan", "promote
                 "discarded": "red", "rejected": "dim red", "build_rejected": "red"}
 ROLES = ("rationalizer", "analyzer", "builder", "researcher", "trace-summarizer", "goal-tree", "trajectory-scorer")
 STALL_AFTER_S = 300  # no action for 5 minutes during a phase: flag it
+HEARTBEAT_S = 40  # `terminator run` refreshes loop.json every 10 s: older than this, it is not running
+WIDTH = 110  # the screens are drawn for this width; the status and its action stay on the bar's first line
+
+_fixed_now = None  # --at: a fixed clock for snapshots and tests
+
+
+def clock() -> float:
+    return _fixed_now if _fixed_now is not None else time.time()
+
+
+def now_dt() -> datetime:
+    return datetime.fromtimestamp(clock(), timezone.utc)
+
+
+# Criterion 62: where the console cannot encode the marks, each one becomes one ASCII character (columns stay aligned)
+BOX = box.ROUNDED
+BOX_HEAD = box.SIMPLE_HEAD
+ascii_only = False
+
+
+def can_encode(encoding: str) -> bool:
+    try:
+        ("✓✗◉○·█░→▲▼■●…≥≤▁▇▀▄" + "╭─╮│╰╯").encode(encoding or "ascii")
+        return True
+    except (UnicodeEncodeError, LookupError):
+        return False
+
+
+def wants_ascii() -> bool:
+    """`terminator` passes TERMINATOR_ASCII=1 when its own console needed ASCII (criterion 62)."""
+    return ascii_wanted() or not can_encode(getattr(sys.stdout, "encoding", "") or "")
+
+
+class AsciiStream:
+    """Writes to the real stream with the marks and the box drawing turned into ASCII."""
+
+    def __init__(self, stream) -> None:
+        self.stream = stream
+        self.encoding = getattr(stream, "encoding", None) or "ascii"
+
+    def write(self, text: str) -> int:
+        return self.stream.write(text.translate(ASCII).encode(self.encoding, "replace").decode(self.encoding))
+
+    def flush(self) -> None:
+        self.stream.flush()
+
+    def isatty(self) -> bool:
+        return self.stream.isatty()
+
+    def fileno(self) -> int:
+        return self.stream.fileno()
+
+
+def use_ascii() -> None:
+    global BOX, BOX_HEAD, ascii_only
+    BOX, BOX_HEAD, ascii_only = box.ASCII, box.ASCII, True
+
+
+def panel(body, **kw) -> Panel:
+    return Panel(body, box=BOX, **kw)
 
 # Pixel-art logos: one letter per pixel, two pixel rows per text line (drawn with half blocks).
 # Letters map to LOGO_COLORS, "." is empty. Pick one with --logo; redraw them here.
@@ -122,6 +183,8 @@ LOGO = LOGOS["skull"]
 
 
 def logo() -> Text:
+    if ascii_only:  # no half blocks on this console
+        return Text("[ T-800 ]", style="bold")
     rows = LOGO + ["." * len(LOGO[0])] * (len(LOGO) % 2)
     out = Text(no_wrap=True)
     for top, bottom in zip(rows[0::2], rows[1::2], strict=True):
@@ -139,7 +202,7 @@ def logo() -> Text:
 
 
 def ago(iso: str) -> str:
-    seconds = int((datetime.now(timezone.utc) - datetime.fromisoformat(iso)).total_seconds())
+    seconds = int(clock() - datetime.fromisoformat(iso).timestamp())
     if seconds < 60:
         return f"{seconds}s ago"
     return f"{seconds // 60}m ago" if seconds < 3600 else f"{seconds // 3600}h{seconds % 3600 // 60:02d} ago"
@@ -150,11 +213,11 @@ def bar(done: int, total: int, width: int = 12, color: str = "green") -> Text:
     return Text("█" * filled, style=color) + Text("░" * (width - filled), style="grey35")
 
 
-def render():
+def render(width: int = WIDTH):
     cfg = load_config()
     state = read_yaml(STATE_FILE)
     if not state:
-        return Panel("No run yet: start with baseline.py, then run_optimizer.", title="agent optimizer")
+        return panel("No run yet: start with baseline.py, then run_optimizer.", title="agent optimizer")
     cands = sorted((read_yaml(p) for p in CANDIDATES_DIR.glob("c*.yaml")), key=lambda c: c["id"])
     r = state["current_round"]
     rnd = state["rounds"].get(r, {})
@@ -162,16 +225,24 @@ def render():
     mode = rnd.get("mode") or "normal"
     phase = {"proposing": "PROPOSE", "awaiting_review": "REVIEW", "building": "BUILD", "done": "DONE"}.get(rnd.get("status"), "PROPOSE")
     max_rounds = cfg["loop"]["max_rounds"]
-    if r > max_rounds:  # the loop moved past its last round: show the last one as finished
-        r, rnd, phase = max_rounds, state["rounds"].get(max_rounds, {}), "FINISHED"
+    if r > max_rounds:  # the loop moved past its last round: show the last one
+        r, rnd = max_rounds, state["rounds"].get(max_rounds, {})
+        steps, mode = [s["step"] for s in rnd.get("steps", [])], rnd.get("mode") or "normal"
+    if state.get("final"):
+        phase = "DONE"  # the final test ran (issue UI defect 3: not FINISHED)
+    elif loop_status().get("state") == "finished" or state["current_round"] > max_rounds:
+        phase = "FINISHED"
+    if phase in ("DONE", "FINISHED") and not rnd.get("steps") and r > 1:  # the ledger opened a round that never ran
+        r -= 1
+        rnd = state["rounds"].get(r, {})
         steps, mode = [s["step"] for s in rnd.get("steps", [])], rnd.get("mode") or "normal"
 
     # Header: logo | name, round, latest activity, why this mode | clock.
     last_at = rnd["steps"][-1]["at"] if rnd.get("steps") else None
     round_line = Text.assemble(("round ", "grey62"), (f"{r}", "bold cyan"), (f" of {max_rounds}  ", "grey62"),
                                bar(r - (rnd.get("status") != "done"), max_rounds, 18, "cyan"),
-                               "  ", (f" {phase} ", "bold black on cyan"), " ", (f" {mode} ", MODE_STYLE.get(mode, "bold")))
-    right = Text.assemble((datetime.now().strftime("%H:%M:%S"), "bold"), "\n",
+                               "  ", (f" {phase} ", "bold black on green" if phase == "DONE" else "bold black on cyan"), " ", (f" {mode} ", MODE_STYLE.get(mode, "bold")))
+    right = Text.assemble((datetime.fromtimestamp(clock()).strftime("%H:%M:%S"), "bold"), "\n",
                           (f"last step {ago(last_at)}" if last_at else "", "grey62"), "\n",
                           (f"best {state['best']}", "green"))
 
@@ -249,8 +320,8 @@ def render():
     now_line = latest_activity(logs) if rnd.get("status") in ("proposing", "building") else None
     middle = Table.grid(expand=True, padding=(0, 1))
     middle.add_column(ratio=3); middle.add_column(ratio=2)
-    middle.add_row(Panel(progress, title="progress", title_align="left", border_style="green"),
-                   Panel(health, title="run", title_align="left", border_style="grey50"))
+    middle.add_row(panel(progress, title="progress", title_align="left", border_style="green"),
+                   panel(health, title="run", title_align="left", border_style="grey50"))
     title = Text.assemble((NAME, "bold white"), ("  agent optimizer  ·  ", "grey50"), (ROOT.name, "italic cyan"))
     info = [title, round_line, now_line if now_line else Text("no agent session running", style="grey50"),
             Text(f"why {mode}: {rnd['mode_reason']}", style="italic grey62") if rnd.get("mode_reason") else Text(""),
@@ -259,8 +330,8 @@ def render():
     head.add_column(width=max(map(len, LOGO))); head.add_column(ratio=1); head.add_column(justify="right")
     head.add_row(logo(), Group(*info), right)
     return Group(
-        Panel(head, border_style="cyan"),
-        status_bar(cfg, state, rnd, r, max_rounds, cands, logs),
+        panel(head, border_style="cyan"),
+        status_bar(cfg, state, rnd, r, max_rounds, cands, logs, width),
         middle,
         scoreboard(state, cands),
         pipeline(state, cands, r, current),
@@ -283,15 +354,16 @@ def latest_activity(logs: list):
     return line
 
 
-_verify_cache = {"at": 0.0, "ok": True}
+_verify_cache = {"at": 0.0, "changed": []}
 
 
-def protected_ok(cfg: dict) -> bool:
+def protected_changes(cfg: dict) -> list:
     """Same check as `ledger.py verify`, at most every 30 s (hashing every refresh would be wasteful)."""
     if time.time() - _verify_cache["at"] > 30:
         saved = private_dir(cfg) / "protected.sha256.json"
-        _verify_cache.update(at=time.time(), ok=(not saved.exists()) or not guarded_changes(cfg, json.loads(saved.read_text(encoding="utf-8"))))
-    return _verify_cache["ok"]
+        changed = guarded_changes(cfg, json.loads(saved.read_text(encoding="utf-8"))) if saved.exists() else []
+        _verify_cache.update(at=time.time(), changed=changed)
+    return _verify_cache["changed"]
 
 
 def duration(seconds: float) -> str:
@@ -311,10 +383,10 @@ def work_time(rd: dict) -> float:
     total = 0.0
     start, end = step_time(rd, "select"), step_time(rd, "awaiting_approval", "no_hypotheses")
     if start:
-        total += (end or time.time()) - start
+        total += (end or clock()) - start
     start, end = step_time(rd, "build"), step_time(rd, "done")
     if start:
-        total += (end or time.time()) - start
+        total += (end or clock()) - start
     return total
 
 
@@ -335,8 +407,8 @@ def loop_status() -> dict:
     f = LEDGER_DIR / "loop.json"
     status = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
     if status.get("state") == "running":
-        age = time.time() - datetime.fromisoformat(status["updated_at"]).timestamp()
-        status["alive"] = age < 40
+        age = clock() - datetime.fromisoformat(status["updated_at"]).timestamp()
+        status["alive"] = age < HEARTBEAT_S
         status["seen"] = age
     return status
 
@@ -358,45 +430,69 @@ def final_result(state: dict, cands: list) -> Text:
     return text
 
 
-def status_bar(cfg, state, rnd, r, max_rounds, cands, logs) -> Panel:
-    """Is it running or stopped, does it need you (and for what), what is the result, how long is left."""
-    def bar_panel(label, style, border, *parts):
-        return Panel(Text.assemble((f"  {label}  ", style), "  ", *parts), border_style=border)
+STATUS_STYLES = {  # (badge, border): the 7 statuses of the issue's table (criterion 52)
+    "RUNNING": ("bold black on green", "green"), "YOUR TURN": ("bold black on yellow", "yellow"),
+    "STALLED?": ("bold white on red", "red"), "STOPPED": ("bold white on red", "red"),
+    "NEEDS A FIX": ("bold white on red", "red"), "FINISHED": ("bold black on cyan", "cyan"),
+    "DONE": ("bold black on green", "green"),
+}
+
+
+def decide_status(cfg, state, rnd, r, max_rounds, cands, logs) -> tuple:
+    """(status, headline, action, details): exactly one status, the one thing to do, and the rest for line 2."""
     loop = loop_status()
     alive = loop.get("alive", False)
     steps = rnd.get("steps", [])
     last_at = steps[-1]["at"] if steps else None
-    if not protected_ok(cfg):
-        return bar_panel("NEEDS A FIX", "bold white on red", "red", ("protected files changed", "bold red"),
-                         ("  →  if you changed them: python .optimizer/scripts/ledger.py rehash; otherwise restore them", "grey70"))
+    changed = protected_changes(cfg)
+    if changed:
+        more = f" and {len(changed) - 1} more" if len(changed) > 1 else ""
+        return ("NEEDS A FIX", f"protected file{'s' * (len(changed) > 1)} changed",
+                "restore them, or ledger.py rehash if you changed them", Text(f"{changed[0]}{more}", style="bold red"))
     if rnd.get("status") == "awaiting_review":
         n = sum(1 for c in cands if c["round"] == r and c["status"] == "proposed")
-        where = ("   →  answer in the terminal running ", "grey70") if alive else ("   →  the loop is not running: start ", "grey70")
-        return bar_panel("YOUR TURN", "bold black on yellow", "yellow", (f"round {r}: choose among {n} proposal{'s' * (n != 1)}", "bold yellow"),
-                         where, ("terminator run", "bold"), (f"   (waiting {ago(last_at).replace(' ago', '')})" if last_at else "", "grey62"))
+        waiting = f"waiting {ago(last_at).replace(' ago', '')}" if last_at else ""
+        action = "answer in the terminal running terminator run" if alive else "start terminator run to review them"
+        return "YOUR TURN", f"round {r}: {n} proposal{'s' * (n != 1)} to review", action, Text(waiting, style="grey62")
     if state.get("final"):
-        verdict = "generalizes: review the diff and merge" if state["final"].get("generalizes") else "does not generalize: do not merge"
-        return bar_panel("DONE", "bold black on green", "green", final_result(state, cands), (f"  ·  {verdict}", "grey70"))
+        good = state["final"].get("generalizes")
+        return ("DONE", "generalizes" if good else "does not generalize",
+                "review the diff and merge" if good else "do not merge: record why in the lessons", final_result(state, cands))
     if loop.get("state") == "finished":
-        parts = [final_result(state, cands), (f"  ·  stopped: {loop.get('reason')}", "grey70")]
-        if state["best"] != "c000":
-            parts += [("   →  next: ", "grey70"), ("terminator final", "bold")]
-        return bar_panel("FINISHED", "bold black on cyan", "cyan", *parts)
+        nothing = state["best"] == "c000"
+        return ("FINISHED", f"stopped: {loop.get('reason') or 'finished'}",
+                "nothing to merge: read the lessons" if nothing else "next: terminator final", final_result(state, cands))
     if not alive:
         why = loop.get("reason") or "not started yet"
         seen = f", last seen {duration(loop['seen'])} ago" if "seen" in loop else ""
-        return bar_panel("STOPPED", "bold white on red", "red", (f"the loop is not running ({why}{seen})", "bold red"),
-                         ("   →  resume with ", "grey70"), ("terminator run", "bold"), ("  (it continues from the ledger)", "grey62"))
-    newest = max(([datetime.fromisoformat(last_at).timestamp()] if last_at else []) + [l.stat().st_mtime for l in logs[-1:]] or [time.time()])
-    if rnd.get("status") in ("proposing", "building") and time.time() - newest > STALL_AFTER_S:
-        return bar_panel("STALLED?", "bold white on red", "red", (f"running, but no agent activity for {int((time.time() - newest) // 60)} min", "bold red"),
-                         ("  →  check terminator logs; Ctrl+C and terminator run resumes", "grey70"))
+        return "STOPPED", f"the loop is not running ({why}{seen})", "terminator run (continues from the ledger)", Text("")
+    seen = ([datetime.fromisoformat(last_at).timestamp()] if last_at else []) + [l.stat().st_mtime for l in logs[-1:]]
+    idle = clock() - max(seen) if seen else 0
+    if rnd.get("status") in ("proposing", "building") and idle > STALL_AFTER_S:
+        return ("STALLED?", f"no agent activity for {int(idle // 60)} min", "terminator logs; Ctrl+C, then terminator run resumes",
+                Text("the loop is alive: the agent session may be stuck", style="grey62"))
     estimate = eta(state, r, max_rounds)
-    left = (f"  ·  ≤ {duration(estimate[0])} left ({duration(estimate[1])}/round, may stop sooner)"
-            if estimate else "  ·  time estimate after the first round")
+    left = (f"≤ {duration(estimate[0])} left ({duration(estimate[1])}/round, may stop sooner)"
+            if estimate else "time estimate after the first round")
     nxt = f"review of round {r}" if rnd.get("status") in ("proposing", None) else f"review of round {r + 1}"
-    return bar_panel("RUNNING", "bold black on green", "green", ("nothing needed from you", "green"),
-                     (f"  ·  next decision: {nxt}", "grey62"), (left, "grey62"))
+    return "RUNNING", "nothing needed from you", f"next decision: {nxt}", Text(left, style="grey62")
+
+
+def status_bar(cfg, state, rnd, r, max_rounds, cands, logs, width: int = WIDTH) -> Panel:
+    """Line 1: the status and its action, never wrapped (criterion 61). Line 2: the details."""
+    status, headline, action, details = decide_status(cfg, state, rnd, r, max_rounds, cands, logs)
+    style, border = STATUS_STYLES[status]
+    badge = Text(f"  {status}  ", style=style)
+    act = Text.assemble(("  →  ", "grey70"), (action, "bold"))
+    room = max(width - 4 - len(badge) - 2 - len(act), 8)  # 4: the panel's borders and padding
+    head = Text(headline if len(headline) <= room else headline[: room - 1] + "…", style=f"bold {border}")
+    line1 = Text.assemble(badge, "  ", head, act)
+    line1.no_wrap, line1.overflow = True, "ellipsis"
+    lines = [line1]
+    if details.plain:
+        details.no_wrap, details.overflow = True, "ellipsis"
+        lines.append(Text(" " * (len(badge) + 2)) + details)
+    return panel(Group(*lines), border_style=border)
 
 
 def scoreboard(state, cands) -> Panel:
@@ -455,7 +551,7 @@ def scoreboard(state, cands) -> Panel:
     phases = phase_progress(state["best"])
     if phases:
         lines.append(phases)
-    return Panel(Group(*lines), title="scoreboard", title_align="left", border_style="green")
+    return panel(Group(*lines), title="scoreboard", title_align="left", border_style="green")
 
 
 def phase_progress(best: str):
@@ -488,7 +584,7 @@ def pipeline(state, cands, r, current) -> Panel:
     """Where each candidate of the current round is, plus the promoted ones of earlier rounds."""
     shown = [c for c in cands if c["round"] == r] or [c for c in cands if c["round"] == max((x["round"] for x in cands), default=r)]
     shown += [c for c in cands if c["status"] == "promoted" and c["round"] and c not in shown]
-    table = Table(box=box.SIMPLE_HEAD, expand=True, header_style="bold grey70", pad_edge=False)
+    table = Table(box=BOX_HEAD, expand=True, header_style="bold grey70", pad_edge=False)
     table.add_column("candidate", ratio=1, no_wrap=True, overflow="ellipsis")
     for h in ("proposed", "approved", "built", "train", "phases", "val", "guard", "result"):
         table.add_column(h, justify="center", no_wrap=True)
@@ -518,7 +614,7 @@ def pipeline(state, cands, r, current) -> Panel:
                   "built": Text("evaluating", style="yellow")}.get(status, Text(status))
         name = f"{c['id']} {c.get('title', '')}" + (f"  (r{c['round']})" if c["round"] != r else "")
         table.add_row(Text(name, style="bold" if c["round"] == r else "grey74"), ok, approved, built, train, phases, val, guard, result)
-    return Panel(table, title=f"candidates · round {r}", title_align="left", border_style="blue")
+    return panel(table, title=f"candidates · round {r}", title_align="left", border_style="blue")
 
 
 def journal(cands, limit: int = 6) -> Panel:
@@ -548,21 +644,21 @@ def journal(cands, limit: int = 6) -> Panel:
             rows.append((created, f"r{c['round']} {created[11:16]}", ("approved", "green"), c["id"],
                          "auto" if c.get("approved_by") == "auto" else "you", c.get("human_note") or ""))
     rows.sort(key=lambda row: row[0], reverse=True)
-    table = Table(box=box.SIMPLE_HEAD, expand=True, header_style="bold grey70", pad_edge=False)
+    table = Table(box=BOX_HEAD, expand=True, header_style="bold grey70", pad_edge=False)
     for h, kw in (("when", {}), ("decision", {}), ("on", {}), ("by", {}), ("why", {"ratio": 1, "no_wrap": True, "overflow": "ellipsis"})):
         table.add_column(h, **kw)
     for _, when, (decision, style), cid, by, why in rows[:limit]:
         table.add_row(Text(when, style="grey62"), Text(decision, style=style), cid, by, Text(why, style="grey70"))
     if not rows:
         table.add_row("", Text("no decision yet", style="grey50"), "", "", "")
-    return Panel(table, title="decision journal (newest first)", title_align="left", border_style="cyan")
+    return panel(table, title="decision journal (newest first)", title_align="left", border_style="cyan")
 
 
 def heartbeat(logs, rnd) -> Text:
     """Is the agent alive? Last action time of the session, flagged after STALL_AFTER_S."""
     if not logs or rnd.get("status") not in ("proposing", "building"):
         return Text("○ no agent session running · terminator logs shows the last one", style="grey50")
-    idle = time.time() - logs[-1].stat().st_mtime
+    idle = max(clock() - logs[-1].stat().st_mtime, 0)
     activity = latest_activity(logs)
     alive = idle < STALL_AFTER_S
     line = Text.assemble(("● alive" if alive else "● quiet", "green" if alive else "red"),
@@ -573,20 +669,49 @@ def heartbeat(logs, rnd) -> Text:
     return line
 
 
+def show(console: Console, width: int) -> None:
+    if not ascii_only:
+        console.print(render(width))
+        return
+    with console.capture() as cap:
+        console.print(render(width))
+    sys.stdout.write(cap.get().translate(ASCII))
+    sys.stdout.flush()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--once", action="store_true", help="print once and exit")
     parser.add_argument("--logo", choices=sorted(LOGOS), default="skull", help="header logo (default: skull)")
+    parser.add_argument("--width", type=int, help="draw for this many columns (default: the terminal's, or 110)")
+    parser.add_argument("--ascii", action="store_true", help="ASCII marks and boxes (automatic when the console needs it)")
+    parser.add_argument("--at", help=argparse.SUPPRESS)  # a fixed clock (ISO time), for snapshots and tests
     args = parser.parse_args()
     LOGO = LOGOS[args.logo]
-    console = Console()
+    if args.at:
+        _fixed_now = datetime.fromisoformat(args.at).timestamp()
+    if args.ascii or wants_ascii():
+        use_ascii()
+    console = Console(width=args.width) if args.width else Console()
+    if not args.width and not sys.stdout.isatty():
+        console = Console(width=WIDTH)
+    width = console.width
     if args.once:
-        console.print(render())
+        show(console, width)
         sys.exit(0)
-    with Live(render(), console=console, screen=True, refresh_per_second=2) as live:
+    if ascii_only:  # no alternate screen without the box characters: clear and redraw
+        try:
+            while True:
+                console.clear()
+                show(console, console.width)
+                time.sleep(2)
+        except KeyboardInterrupt:
+            pass
+        sys.exit(0)
+    with Live(render(width), console=console, screen=True, refresh_per_second=2) as live:
         try:
             while True:
                 time.sleep(2)
-                live.update(render())
+                live.update(render(console.width))
         except KeyboardInterrupt:
             pass

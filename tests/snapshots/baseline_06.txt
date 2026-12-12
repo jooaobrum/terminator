@@ -1,0 +1,6 @@
+
+Baseline done.
+  labels: 31 stable-pass, 29 stable-fail, 0 flaky
+  splits: test 15 (private), train 17, val 17 (private), guard 11 (private)
+  promotion threshold: net +3 cases on val (flaky rate 0%)
+  test set frozen: sha256 1c4e…9b02 (only you can run it: terminator final)

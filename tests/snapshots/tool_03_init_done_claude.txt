@@ -1,0 +1,17 @@
+✓ writing the harness (Claude Code CLI)
+  .optimizer/  config, procedures, adapter template, hints, scripts
+  .claude/agents/  8 agents (analyzer, builder, goal-tree, optimizer, rationalizer, researcher,
+  trace-summarizer, trajectory-scorer)
+  .claude/settings.json  stop hook
+  .gitignore  + .optimizer/worktrees/, .optimizer/.bin/
+  .optimizer/terminator.lock  version <version>, 66 files with hashes
+✓ private folder (outside the repo): <private>/  test/val/guard, hashes, traces
+✓ nothing changed outside this repo and that folder
+
+╭─ next ─────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ 1 terminator setup  the agent CLI wires your eval, judges and architecture doc  │
+│ 2 terminator doctor  every check green, with a fix for each red one  │
+│ 3 terminator pilot  2-3 cases, one round, in a throwaway clone  │
+│ 4 terminator baseline  labels, splits, frozen test set  │
+│ 5 terminator run  + terminator watch  in a second terminal  │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

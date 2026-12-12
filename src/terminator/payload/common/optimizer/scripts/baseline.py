@@ -22,6 +22,7 @@ from common import (
     TEST_SET_CHANGED, now, private_dir, redact, sha256_file, sha256_protected, stratified_sample, write_jsonl,
     test_set_changed, write_yaml,
 )
+from screens import baseline_report
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("--force", action="store_true", help="overwrite an existing private dir split")
@@ -67,7 +68,7 @@ print(f"Baseline: {len(cases)} cases x 2 runs at commit {baseline_commit[:8]}")
 from common import run_cases  # imported here so the adapter loads only when needed
 
 jobs = [("c000", c000_root, case, run_idx) for run_idx in (0, 1) for case in cases]
-results = run_cases(cfg, jobs)
+results = run_cases(cfg, jobs, progress=True)
 
 labels = {}
 for case in cases:
@@ -134,21 +135,18 @@ write_yaml(STATE_FILE, {
 run_id = log_mlflow(cfg, "c000-baseline", {"candidate": "c000", "split": "all", "runs": 2}, results)
 
 # --- 5. Report --------------------------------------------------------------------------
-print("\nBaseline done.")
-print(f"  labels: {sum(v == 'stable-pass' for v in labels.values())} stable-pass, "
-      f"{sum(v == 'stable-fail' for v in labels.values())} stable-fail, {sum(v == 'flaky' for v in labels.values())} flaky")
-print(f"  splits: test {len(test)} (private), train {len(train)}, val {len(val)} (private), "
-      f"guard {len(guard)} (private), flaky {len(flaky)} (not gating)")
-print(f"  promotion threshold: net +{threshold} cases on val (flaky rate {flaky_rate:.0%})")
-print(f"  MLflow run: {run_id}")
+warnings = []
 if not (OPT / "architecture.md").exists():
-    print("  WARNING: .optimizer/architecture.md is missing. The proposer reasons on it: "
-          "follow .optimizer/procedures/setup-architecture.md before the loop.")
+    warnings.append("WARNING: .optimizer/architecture.md is missing. The proposer reasons on it: "
+                    "follow .optimizer/procedures/setup-architecture.md before the loop.")
 if len(train) < 20:
-    print(f"  WARNING: only {len(train)} failing cases in train. Consider adding reviewed synthetic cases "
-          "(.optimizer/procedures/generate-synthetic-cases.md).")
+    warnings.append(f"WARNING: only {len(train)} failing cases in train. Consider adding reviewed synthetic cases "
+                    "(.optimizer/procedures/generate-synthetic-cases.md).")
 if threshold > len(val):
-    print(f"  BLOCKER: the threshold (+{threshold}) is larger than val ({len(val)} cases): no candidate can ever be "
-          "promoted. Add failing cases (real or reviewed synthetic) and rerun baseline.py --force before the loop.")
+    warnings.append(f"BLOCKER: the threshold (+{threshold}) is larger than val ({len(val)} cases): no candidate can "
+                    "ever be promoted. Add failing cases (real or reviewed synthetic) and rerun baseline.py --force "
+                    "before the loop.")
 elif len(val) < 8:
-    print(f"  WARNING: val has {len(val)} cases; only large gains will be detectable.")
+    warnings.append(f"WARNING: val has {len(val)} cases; only large gains will be detectable.")
+sizes = {"test": len(test), "train": len(train), "val": len(val), "guard": len(guard), "flaky": len(flaky)}
+print(baseline_report(labels, sizes, threshold, flaky_rate, sha256_file(pdir / "test.jsonl"), run_id, warnings))

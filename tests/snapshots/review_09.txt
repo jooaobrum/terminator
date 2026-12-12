@@ -1,0 +1,13 @@
+
+=== c001 [patch] state the operator
+lever: prompt/rule | category: missing_rule | targets: q1
+root cause: the prompt says nothing
+hypothesis: a rule fixes it
+expected benefit: +1 case
+
+=== c002 [patch] rewrite the whole prompt
+lever: prompt/rule | category: missing_rule | targets: q2
+root cause: the prompt says nothing
+hypothesis: a rule fixes it
+expected benefit: +1 case
+
