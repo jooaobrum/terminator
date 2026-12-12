@@ -16,20 +16,64 @@ from terminator.core import runlock, update, upgrade
 from terminator.core.errors import OK, PREREQUISITE, RUN_LOCK, UPDATE, USAGE, TerminatorError
 from terminator.core.project import (INSTALL_FIX, check_python, config_value, detect_cases, detect_run_command,
                                      private_data_in_repo, run_script)
-from terminator.core.repo import find_root, home, require_private, require_root
+from terminator.core.repo import find_root, home, read_repo_id, require_private, require_root
 
 
 def _interactive() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
-def _select(question: str, choices: list[tuple[str, str]], default: str) -> str:
-    """Arrow keys and Enter (questionary). Returns the chosen value."""
+STYLE = [("qmark", "fg:ansigreen bold"), ("question", "bold"), ("answer", "fg:#ff8700"),  # screen 02's colours
+         ("pointer", "fg:ansicyan bold"), ("highlighted", "fg:ansicyan bold"), ("instruction", "fg:#888888"),
+         ("detail", "fg:#888888"), ("text", "")]
+
+
+def _style():
     import questionary
 
-    answer = questionary.select(
-        question, choices=[questionary.Choice(title, value=value) for title, value in choices], default=default,
-    ).ask()
+    return questionary.Style(STYLE)
+
+
+def _choices(items: list[tuple[str, str, str]]):
+    """(label, detail, value) rows: the pointed row's label cyan bold, every detail grey, the answer the label."""
+    import questionary
+
+    class Row(questionary.Choice):
+        control = None
+
+        def __init__(self, label: str, detail: str, value: str):
+            super().__init__(label, value=value)
+            self.label, self.detail = label, detail
+
+        @property
+        def title(self):
+            ic = self.control
+            if ic is not None and ic.is_answered:
+                return [("", self.label)]
+            pointed = ic is not None and ic.get_pointed_at() is self
+            return [("class:highlighted" if pointed else "class:text", self.label),
+                    ("class:detail", f"  {self.detail}" if self.detail else "")]
+
+        @title.setter
+        def title(self, _value):  # questionary.Choice sets it in __init__; this row draws its own
+            pass
+
+    return [Row(*item) for item in items]
+
+
+def _ask_select(question: str, items: list[tuple[str, str, str]], default: str) -> str:
+    """Arrow keys and Enter (questionary). Returns the chosen value."""
+    import questionary
+    from questionary.prompts.common import InquirerControl
+
+    rows = _choices(items)
+    prompt = questionary.select(question, choices=rows, default=next((r for r in rows if r.value == default), None),
+                                style=_style())
+    for window in prompt.application.layout.find_all_windows():
+        if isinstance(window.content, InquirerControl):
+            for r in rows:
+                r.control = window.content
+    answer = prompt.ask()
     if answer is None:  # Ctrl+C
         raise KeyboardInterrupt
     return answer
@@ -47,10 +91,13 @@ def cmd_version(_args) -> int:
 
 def cmd_init(args) -> int:
     root = require_root(Path.cwd())
-    if args.relink:
-        private = install.relink(root, args.relink)
-        ui.console.print(f"linked to {ui.show_path(private.path)}", soft_wrap=True)
+    set_up = lockmod.read(root) is not None
+    if set_up and (args.relink or read_repo_id(root) is None):  # a clone of a repo whose lock is committed (Q7)
+        private, existed = install.relink(root, args.relink)
+        ui.linked(private.path, existed)
         return OK
+    if set_up:
+        raise TerminatorError("this repo is already set up", USAGE, fix="terminator upgrade")
     opts = install.InitOptions(cli=args.cli or "", strong_model=args.strong_model or "",
                                cheap_model=args.cheap_model or "", cases=args.cases or "", python=args.python or "",
                                env_setup=args.env_setup or "", run_cmd=args.run_cmd or "", force=args.force,
@@ -58,12 +105,15 @@ def cmd_init(args) -> int:
     if args.yes:
         if not opts.cli:
             raise TerminatorError("--yes needs --cli", USAGE, fix="terminator init --yes --cli claude|copilot")
+        adapter = get(opts.cli)
+        if not adapter.info().found:  # criterion 20 on every path, not only the questions
+            raise TerminatorError(f"{adapter.label} is not installed", PREREQUISITE, fix=adapter.install_hint)
     elif not _interactive():
         raise TerminatorError("no TTY - pass --yes and the options", USAGE,
                               fix="terminator init --yes --cli claude|copilot")
     else:
         opts = _ask_init(root, opts)
-    ui.init_done(install.init(root, get(opts.cli), opts))
+    ui.init_done(install.init(root, get(opts.cli), opts, repo_id=args.relink))
     return OK
 
 
@@ -89,27 +139,32 @@ def _ask_init(root: Path, opts: install.InitOptions) -> install.InitOptions:
     choices = []
     for name, info in infos.items():
         sign = {True: "signed in", False: "not signed in", None: "sign-in not checked"}[info.signed_in]
-        title = f"{info.label}  {info.version} · {sign}" if info.found else f"{info.label}  not installed - show how"
-        choices.append(questionary.Choice(title, value=name))
-    cli = ask(questionary.select("Which agent CLI runs the optimizer?", choices=choices, default=first))
+        choices.append((info.label, f"{info.version} · {sign}", name) if info.found
+                       else (info.label, "not installed - show how", name))
+    cli = _ask_select("Which agent CLI runs the optimizer?", choices, first)
     if not infos[cli].found:
         raise TerminatorError(f"{ADAPTERS[cli].label} is not installed", PREREQUISITE, fix=ADAPTERS[cli].install_hint)
     adapter = ADAPTERS[cli]
     strong = ask(questionary.text("Strong model (optimizer, builder, analyzer):",
-                                  default=opts.strong_model or adapter.default_models[0]))
+                                  default=opts.strong_model or adapter.default_models[0], style=_style()))
     cheap = ask(questionary.text("Cheap model (trace summaries, scoring):",
-                                 default=opts.cheap_model or adapter.default_models[1]))
+                                 default=opts.cheap_model or adapter.default_models[1], style=_style()))
     run_cmd = opts.run_cmd
     if not run_cmd:
         detected = detect_run_command(root)
-        run_choices = ([questionary.Choice(f"{detected}   found in pyproject.toml", value=detected)] if detected else [])
-        run_choices.append(questionary.Choice("I'll wire it with `terminator setup`   the agent CLI writes the adapter for you",
-                                              value=""))
-        run_cmd = ask(questionary.select("How do I run one case of your agent?", choices=run_choices, default=""))
+        run_choices = [(detected, " found in pyproject.toml", detected)] if detected else []
+        run_choices.append(("I'll wire it with `terminator setup`", " the agent CLI writes the adapter for you", ""))
+        run_cmd = _ask_select("How do I run one case of your agent?", run_choices, "")
     cases_path, count = detect_cases(root)
-    cases = ask(questionary.text(f"Where are your eval cases?{f'  ({count} cases found)' if count else ''}",
-                                 default=opts.cases or cases_path))
-    env_setup = ask(questionary.text("Command to run before each session (optional):", default=opts.env_setup))
+    cases = opts.cases
+    if not cases and count:  # screen 02: `evals/cases.jsonl  (60 cases found)`, the count after the path
+        cases = _ask_select("Where are your eval cases?",
+                            [(f"{cases_path}  ({count} cases found)", "", cases_path),
+                             ("another file", "type its path", "")], cases_path)
+    if not cases:
+        cases = ask(questionary.text("Where are your eval cases?", default=cases_path, style=_style()))
+    env_setup = ask(questionary.text("Command to run before each session (optional):", default=opts.env_setup,
+                                     style=_style()))
     return install.InitOptions(cli=cli, strong_model=strong.strip(), cheap_model=cheap.strip(), cases=cases.strip(),
                                python=opts.python, env_setup=env_setup.strip(), run_cmd=run_cmd,
                                force=opts.force, adopt=opts.adopt)
@@ -254,9 +309,9 @@ def cmd_remove(args) -> int:
                                   fix="terminator remove --yes")
         if preview.private is not None:
             ui.console.print()
-            purge = _select("Also delete the private folder (test/val/guard, traces)?",
-                            [("No, keep it  you can init again later and reuse the frozen test set", "keep"),
-                             (f"Yes, delete {ui.show_path(preview.private)}", "delete")], "keep") == "delete"
+            purge = _ask_select("Also delete the private folder (test/val/guard, traces)?",
+                                [("No, keep it", " you can init again later and reuse the frozen test set", "keep"),
+                                 (f"Yes, delete {ui.show_path(preview.private)}", "", "delete")], "keep") == "delete"
     ui.remove_done(install.remove(root, purge_private=purge))
     return OK
 
@@ -286,7 +341,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--env-setup", help="command run before each session, e.g. setUv")
     p.add_argument("--adopt", action="store_true", help="keep harness files already in the repo, as yours")
     p.add_argument("--force", action="store_true", help="replace harness files already in the repo")
-    p.add_argument("--relink", metavar="ID", help="link this clone to an existing private folder")
+    p.add_argument("--relink", metavar="ID", help="use this existing private folder (default: this repo's own, else a new one)")
     p.set_defaults(func=cmd_init)
 
     sub.add_parser("doctor", help="check everything, with the fix for each problem").set_defaults(func=cmd_doctor)

@@ -291,8 +291,7 @@ def cmd_pilot(args) -> int:
     return checked if checked else code
 
 
-def cmd_baseline(args) -> int:
-    console.print(banner("baseline: 2 runs per case, labels, splits, frozen test set"))
+def cmd_baseline(args) -> int:  # screen 06 has no banner: the output starts at `Baseline:`
     if test_set_changed(load_config()) and not args.force:  # criterion 33
         console.print("[red]test set changed[/]: it no longer matches the hash recorded at baseline. "
                       "Restore it; only terminator baseline --force records a new one.")
@@ -328,7 +327,11 @@ def cmd_status(args) -> int:
         import watch
         if args.at:  # a fixed clock, for tests
             watch._fixed_now = datetime.fromisoformat(args.at).timestamp()
-        print(json.dumps(watch.status_object(), indent=2, ensure_ascii=False))
+        text = json.dumps(watch.status_object(), indent=2, ensure_ascii=False)
+        if sys.stdout.isatty():  # screen 14: green in a terminal; piped, the bytes are plain JSON
+            console.print(Text(text, style="green"), soft_wrap=True, highlight=False)
+        else:
+            print(text)
         return 0
     console.print(banner("status"))
     if not read_yaml(STATE_FILE):
@@ -394,7 +397,12 @@ NEXT = {  # criterion 65: every command ends with one next step (doctor, final a
 
 
 def print_next(step: str) -> None:
-    console.print(Text.assemble(("next: ", "grey70"), (step, "bold")))
+    """`next:` grey and the command bold; a second command after `and in another terminal:` the same way."""
+    first, _, second = step.partition("   and in another terminal:  ")
+    parts = [("next: ", "grey70"), (first, "bold")]
+    if second:
+        parts += [("   and in another terminal:  ", "grey70"), (second, "bold")]
+    console.print(Text.assemble(*parts))
 
 
 def main() -> int:

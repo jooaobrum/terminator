@@ -108,7 +108,7 @@ def test_running_screen(shop):  # criterion 51
 
 def test_your_turn_names_round_and_count(shop):  # criterion 29
     first = bar_lines(draw(shop, "YOUR TURN"))[0]
-    assert "round 3: 3 proposals to review" in first and "answer in the terminal running terminator run" in first
+    assert "round 3: choose among 3 proposals" in first and "answer in the terminal running terminator run" in first
 
 
 @pytest.mark.parametrize("age,expected", [(39, "RUNNING"), (41, "STOPPED")])

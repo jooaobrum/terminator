@@ -132,11 +132,16 @@ def version(clis: list[CliInfo], repo: Optional[Path], harness: Optional[str], c
 
 # --- screen 03: init done ----------------------------------------------------------------------------------
 
+AGENT_ORDER = ["optimizer", "rationalizer", "analyzer", "builder", "researcher", "trace-summarizer", "goal-tree",
+               "trajectory-scorer"]  # screen 03: the order a round meets them, not the alphabet
+
+
 def init_done(result) -> None:
     from terminator.core.repo import GITIGNORE_ENTRIES, LOCK_PATH
 
     a = result.adapter
-    agents = sorted(Path(p).stem for p in result.written if p.startswith(a.agents_dir + "/"))
+    names = [Path(p).name.split(".")[0] for p in result.written if p.startswith(a.agents_dir + "/")]
+    agents = sorted(names, key=lambda n: (AGENT_ORDER.index(n) if n in AGENT_ORDER else len(AGENT_ORDER), n))
     rows = [
         (".optimizer/", "config, procedures, adapter template, hints, scripts"),
         (a.agents_dir + "/", f"{plural(len(agents), 'agent')} ({', '.join(agents)})"),
@@ -156,9 +161,15 @@ def init_done(result) -> None:
         console.print(Text(f"  kept yours: {', '.join(result.adopted)}", style="yellow"))
     if result.replaced:
         console.print(Text(f"  replaced (--force): {', '.join(result.replaced)}", style="yellow"))
-    console.print(Text.assemble((f"{OK} ", "green"), ("private folder (outside the repo): ", "bold"),
-                                (show_path(result.private.path), "cyan"), ("    test/val/guard, hashes, traces", "grey70")),
-                  soft_wrap=True)
+    line = Text.assemble((f"{OK} ", "green"), ("private folder (outside the repo): ", "bold"),
+                         (show_path(result.private.path), "cyan"))
+    note = Text("test/val/guard, hashes, traces" + (" · reused from your earlier init" if result.reused else ""),
+                style="grey70")
+    if line.cell_len + 4 + note.cell_len <= console.width:
+        console.print(Text.assemble(line, "    ", note), soft_wrap=True)
+    else:  # a long path: the note on its own line, never cut mid-word
+        console.print(line, soft_wrap=True)
+        console.print(Text.assemble("  ", note))
     console.print(Text.assemble((f"{OK} ", "green"), ("nothing changed outside this repo and that folder", "bold")))
     console.print()
     steps = [
@@ -190,6 +201,18 @@ def remove_preview(total: int, preview) -> None:
     if preview.stripped:
         console.print(Text(f"  only terminator's part is taken out of: {', '.join(preview.stripped)}", style="grey70"))
     console.print(Text("keeps: your edits listed above, your agent code, your git history", style="grey70"))
+
+
+def linked(private: Path, existed: bool) -> None:
+    """`init` in a clone of a set-up repo: the harness is committed, only the per-clone link was missing."""
+    console.print(Text.assemble((f"{OK} ", "green"), ("linked this clone to ", "bold"), (show_path(private), "cyan")),
+                  soft_wrap=True)
+    if existed:
+        console.print(next_line("terminator run"))
+    else:
+        console.print(Text("  a new private folder: this clone needs its own baseline (the frozen test set stays "
+                           "where it was made)", style="grey70"))
+        console.print(next_line("terminator baseline"))
 
 
 def next_line(step: str) -> Text:

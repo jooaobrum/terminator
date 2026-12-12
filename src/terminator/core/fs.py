@@ -36,6 +36,9 @@ class Fs:
         stop = stop.resolve()
         while current.resolve() != stop and stop in current.resolve().parents:
             self._check(current)
+            cache = current / "__pycache__"  # Python's bytecode of the harness scripts that were just deleted
+            if cache.is_dir() and all(p.suffix == ".pyc" for p in cache.iterdir()):
+                shutil.rmtree(cache)
             try:
                 current.rmdir()
             except OSError:

@@ -115,40 +115,58 @@ def test_pinned_doctor_names_copilot_files_and_model_command(repo, standins, run
 
 # --- guided init ----------------------------------------------------------------------------------------------
 
-class FakePrompt:
-    """questionary stand-in: every question answers with its default (Enter)."""
+def drive(keys: str):
+    """The real questions (questionary on prompt_toolkit), answered by keys; returns what they drew, colours gone."""
+    import contextlib
+    import io
+    import re
 
-    asked: list = []
+    from prompt_toolkit.application import create_app_session
+    from prompt_toolkit.data_structures import Size
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output.vt100 import Vt100_Output
 
-    def __init__(self, message, choices=None, default=None, **_):
-        FakePrompt.asked.append(message)
-        self.default = default
+    class Drawn(io.StringIO):
+        encoding = "utf-8"
 
-    def ask(self):
-        return self.default
+    drawn = Drawn()
+
+    class Screen:
+        def text(self) -> str:
+            return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\r", "", drawn.getvalue())
+
+        def colours(self) -> str:
+            return drawn.getvalue()
+
+    @contextlib.contextmanager
+    def session():
+        with create_pipe_input() as inp:
+            inp.send_text(keys)
+            out = Vt100_Output(drawn, lambda: Size(rows=40, columns=110), term="xterm-256color")
+            with create_app_session(input=inp, output=out):
+                yield Screen()
+
+    return session()
 
 
 def test_guided_init_asks_screen_02_questions_and_keeps_the_defaults(repo, standins, run, monkeypatch):  # 19
-    import questionary
-
     (repo / "pyproject.toml").write_text('[project]\nname = "shop-agent"\n[project.scripts]\nshop = "shop_agent.cli:main"\n',
                                          encoding="utf-8")
     (repo / "evals").mkdir()
     (repo / "evals/cases.jsonl").write_text('{"id": 1}\n{"id": 2}\n\n{"id": 3}\n', encoding="utf-8")
-    FakePrompt.asked = []
-    monkeypatch.setattr(questionary, "select", FakePrompt)
-    monkeypatch.setattr(questionary, "text", FakePrompt)
     monkeypatch.setattr(climod, "_interactive", lambda: True)
-    code, out = run("init", "--python", PY)
+    with drive("\r" * 6) as screen:  # Enter keeps every default
+        code, out = run("init", "--python", PY)
     assert code == 0, out
-    assert FakePrompt.asked == [
-        "Which agent CLI runs the optimizer?",
-        "Strong model (optimizer, builder, analyzer):",
-        "Cheap model (trace summaries, scoring):",
-        "How do I run one case of your agent?",
-        "Where are your eval cases?  (3 cases found)",
-        "Command to run before each session (optional):",
-    ]
+    drawn = screen.text()
+    for question in ("Which agent CLI runs the optimizer?", "Strong model (optimizer, builder, analyzer):",
+                     "Cheap model (trace summaries, scoring):", "How do I run one case of your agent?",
+                     "Where are your eval cases? evals/cases.jsonl  (3 cases found)",
+                     "Command to run before each session (optional):"):
+        assert question in drawn, question
+    assert "Claude Code CLI  " in drawn and "signed in" in drawn
+    colours = screen.colours()
+    assert "\x1b[0;1;32m?" in colours or "\x1b[0;32;1m?" in colours or "32;1m?" in colours or "1;32m?" in colours
     assert "not set up yet" in out
     config = (repo / ".optimizer/config.yaml").read_text(encoding="utf-8")
     assert 'cli: "claude"' in config and 'cases_file: "evals/cases.jsonl"' in config
@@ -172,7 +190,7 @@ def test_yes_without_cli_is_a_usage_error(repo, run):
 
 # --- what init detects and writes -------------------------------------------------------------------------------
 
-def test_init_writes_the_runtime_section(repo, run):
+def test_init_writes_the_runtime_section(repo, standins, run):
     run("init", "--yes", "--cli", "copilot", "--python", "uv run python", "--env-setup", "setUv")
     config = (repo / ".optimizer/config.yaml").read_text(encoding="utf-8")
     assert 'cli: "copilot"' in config and 'python: "uv run python"' in config and 'env_setup: "setUv"' in config

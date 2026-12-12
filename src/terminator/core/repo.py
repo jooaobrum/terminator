@@ -144,7 +144,8 @@ def require_private(root: Path) -> Private:
         candidates = folders_for_root(root)
         raise TerminatorError(
             "repo id missing: this clone is not linked to a private folder", PREREQUISITE,
-            fix=(f"terminator init --relink {candidates[0]}" if candidates else "terminator init --relink <id>"),
+            fix=(f"terminator init --relink {candidates[0]}" if candidates
+                 else "terminator init   (a new private folder; or --relink <id> to use one you copied here)"),
             details=[f"private folder for this repo: {c}" for c in candidates],
         )
     return private_for(root, repo_id)

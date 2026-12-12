@@ -45,7 +45,5 @@ def baseline_report(labels: dict, sizes: dict, threshold: int, flaky_rate: float
              f"guard {sizes['guard']} (private)" + (f", flaky {sizes['flaky']} (not gating)" if sizes["flaky"] else ""),
              f"  promotion threshold: net +{threshold} cases on val (flaky rate {flaky_rate:.0%})",
              f"  test set frozen: sha256 {test_sha256[:4]}\u2026{test_sha256[-4:]} (only you can run it: terminator final)"]
-    if run_id:
-        lines.append(f"  MLflow run: {run_id}")
-    lines += [f"  {w}" for w in warnings]
+    lines += [f"  {w}" for w in warnings]  # the MLflow run id is in MLflow (run c000-baseline), not on screen 06
     return plain("\n".join(lines))

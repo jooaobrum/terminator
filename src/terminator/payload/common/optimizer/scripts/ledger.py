@@ -672,8 +672,10 @@ def main() -> None:
         print("\n".join(rules))
 
     elif args.cmd == "stop-event":
+        if args.loop_only and os.environ.get("OPTIMIZER_SESSION") != "1":
+            return  # a session terminator did not start: the hook does nothing, whatever the ledger holds
         state = read_yaml(STATE_FILE)
-        if state and (not args.loop_only or os.environ.get("OPTIMIZER_SESSION") == "1"):
+        if state:
             r = state["current_round"]
             steps = state["rounds"].get(r, {}).get("steps", [])
             last = steps[-1]["step"] if steps else "none"

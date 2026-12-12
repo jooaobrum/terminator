@@ -497,9 +497,10 @@ def decide_status(cfg, state, rnd, r, max_rounds, cands, logs) -> tuple:
                 "restore them, or ledger.py rehash if you changed them", Text(f"{changed[0]}{more}", style="bold red"))
     if rnd.get("status") == "awaiting_review":
         n = sum(1 for c in cands if c["round"] == r and c["status"] == "proposed")
-        waiting = f"waiting {ago(last_at).replace(' ago', '')}" if last_at else ""
+        waiting = f"waiting {ago(last_at).replace(' ago', '')}" if last_at else ""  # drawn as (waiting 3m)
         action = "answer in the terminal running terminator run" if alive else "start terminator run to review them"
-        return "YOUR TURN", f"round {r}: {n} proposal{'s' * (n != 1)} to review", action, Text(waiting, style="grey62")
+        return ("YOUR TURN", f"round {r}: choose among {n} proposal{'s' * (n != 1)}", action,
+                Text(f"({waiting})" if waiting else "", style="grey62"))
     if state.get("final"):
         good = state["final"].get("generalizes")
         return ("DONE", "generalizes" if good else "does not generalize",
@@ -583,9 +584,9 @@ def scoreboard(state, cands) -> Panel:
             flat += 1
         verdict, style = f"flat for {flat} round{'s' * (flat != 1)}", "yellow"
     spark = "".join(" ▁▂▃▄▅▆▇█"[min(8, round(8 * v / max(train_total, 1)))] for v in series)
-    trend = Text.assemble(("trend  ", "grey62"), (f"train fixed {' → '.join(map(str, series))}   ", "green"), (spark, "green"),
-                          ("   ·   ", "grey50"), (verdict, style),
-                          (f"   ·   stops after {load_config()['loop']['stop_after_rounds_without_promotion']} rounds without promotion", "grey50"))
+    trend = Text.assemble(("trend  ", "grey62"), (f"train fixed {' → '.join(map(str, series[-6:]))}  ", "green"),
+                          (spark[-6:], "green"), ("  ·  ", "grey50"), (verdict, style),  # one line at 110 columns
+                          (f"  ·  stops after {load_config()['loop']['stop_after_rounds_without_promotion']} rounds without promotion", "grey50"))
     last = done_rounds[-1] if done_rounds else None
     if last and not last.get("promoted"):
         n_last = max(n for n in state["rounds"] if state["rounds"][n] is last)

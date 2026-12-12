@@ -1,11 +1,12 @@
 ✓ writing the harness (GitHub Copilot CLI)
   .optimizer/  config, procedures, adapter template, hints, scripts
-  .github/agents/  8 agents (analyzer, builder, goal-tree, optimizer, rationalizer, researcher,
-  trace-summarizer, trajectory-scorer)
+  .github/agents/  8 agents (optimizer, rationalizer, analyzer, builder, researcher,
+  trace-summarizer, goal-tree, trajectory-scorer)
   .github/hooks/optimizer.json  stop hook
   .gitignore  + .optimizer/worktrees/, .optimizer/.bin/
   .optimizer/terminator.lock  version <version>, 66 files with hashes
-✓ private folder (outside the repo): <private>/  test/val/guard, hashes, traces
+✓ private folder (outside the repo): <private>/
+  test/val/guard, hashes, traces
 ✓ nothing changed outside this repo and that folder
 
 ╭─ next ─────────────────────────────────────────────────────────────────────────────────────────────────────╮

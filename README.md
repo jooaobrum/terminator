@@ -96,7 +96,7 @@ your judges (`runtime.python` in `.optimizer/config.yaml`); it needs `pyyaml`, `
 | Command | What it does | Exit codes |
 | --- | --- | --- |
 | `terminator version` | tool version, Python, OS, the agent CLIs found and signed in, this repo's harness version (`upgrade available` when it differs) | 0 |
-| `terminator init` | writes the harness into this repo (`--yes --cli claude\|copilot` with no prompts; `--strong-model`, `--cheap-model`, `--run-cmd`, `--cases`, `--python`, `--env-setup`, `--adopt`, `--force`, `--relink <id>`) | 0, 2 conflict, 3 not a git repo |
+| `terminator init` | writes the harness into this repo (`--yes --cli claude\|copilot` with no prompts; `--strong-model`, `--cheap-model`, `--run-cmd`, `--cases`, `--python`, `--env-setup`, `--adopt`, `--force`, `--relink <id>`). In a clone of a repo whose harness is committed, it only links this clone to a private folder (its own; a new clone needs its own `terminator baseline`). After `remove`, it reuses the private folder and its frozen test set | 0, 2 conflict, 3 not a git repo or CLI not installed |
 | `terminator doctor` | every check, each problem with a one-line fix | 0 all ok, 3 any failure |
 | `terminator setup` | opens your agent CLI to wire the eval, dataset and judges (`--eval`, `--dataset`) | 0, 1 |
 | `terminator architecture` | opens your agent CLI to write `.optimizer/architecture.md` (`--docs`) | 0, 1 |

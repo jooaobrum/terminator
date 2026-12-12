@@ -22,7 +22,7 @@ from terminator.core.install import (BLOCK_START, GITIGNORE, TEMPLATE_RUN, _set_
                                      strip_gitignore_block)
 from terminator.core.lock import ADOPTED, MERGED, OWNED, Entry, file_sha, sha256
 from terminator.core.project import config_value, python_argv, script_env
-from terminator.core.repo import require_private
+from terminator.core.repo import LOCK_PATH, require_private
 
 NEW_SUFFIX = ".terminator-new"
 CONFIG = ".optimizer/config.yaml"
@@ -144,7 +144,9 @@ def upgrade(root: Path) -> UpgradeResult:
             result.added.append(path)
 
     lockmod.Lock(version=__version__, cli=lock.cli, files=entries).write(root)
-    _rehash(root, private.path, result)
+    ours = [LOCK_PATH, *result.updated, *result.added, *result.removed,  # only what this upgrade itself wrote
+            *(p + NEW_SUFFIX for p in result.kept)]
+    _rehash(root, private.path, result, ours)
     return result
 
 
@@ -170,20 +172,26 @@ def _remerge(fs: Fs, root: Path, e: Entry, adapter: Adapter) -> Entry:
 REHASH = """
 import json, sys
 sys.path.insert(0, '.optimizer/scripts')
-from common import load_config, private_dir, sha256_protected
+from common import guarded_changes, load_config, private_dir, sha256_protected
 cfg = load_config()
 target = private_dir(cfg) / 'protected.sha256.json'
 if target.exists():
-    target.write_text(json.dumps(sha256_protected(cfg), indent=1), encoding='utf-8')
-    print('rehashed')
+    ours = set(json.loads(sys.argv[1]))
+    changed = [p for p in guarded_changes(cfg, json.loads(target.read_text(encoding='utf-8'))) if p not in ours]
+    if changed:
+        print('tampered ' + changed[0])
+    else:
+        target.write_text(json.dumps(sha256_protected(cfg), indent=1), encoding='utf-8')
+        print('rehashed')
 """
 
 
-def _rehash(root: Path, private_dir: Path, result: UpgradeResult) -> None:
-    """The baseline's protected-file hashes, recomputed by the new scripts in the project's Python."""
+def _rehash(root: Path, private_dir: Path, result: UpgradeResult, ours: list[str]) -> None:
+    """The baseline's protected-file hashes, recomputed by the new scripts in the project's Python. A guarded file
+    the upgrade did not write itself and that differs from the baseline is never accepted: NEEDS A FIX stays."""
     setting = config_value(root, "runtime", "python") or "python"
     try:
-        out = subprocess.run([*python_argv(setting), "-c", REHASH], cwd=root, env=script_env(private_dir),
+        out = subprocess.run([*python_argv(setting), "-c", REHASH, json.dumps(ours)], cwd=root, env=script_env(private_dir),
                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
     except (OSError, subprocess.TimeoutExpired) as exc:
         result.rehash_error = str(exc)
@@ -191,3 +199,6 @@ def _rehash(root: Path, private_dir: Path, result: UpgradeResult) -> None:
     if out.returncode != 0:
         result.rehash_error = (out.stderr.strip().splitlines() or ["the project's Python failed"])[-1]
     result.rehashed = "rehashed" in out.stdout
+    tampered = [line[len("tampered "):] for line in out.stdout.splitlines() if line.startswith("tampered ")]
+    if tampered:
+        result.rehash_error = f"{tampered[0]} differs from the baseline - restore it, then terminator upgrade"

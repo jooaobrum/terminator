@@ -58,7 +58,9 @@ def test_upgrade_replaces_unedited_files_and_keeps_edits(repo, standins, run, cl
     hints = repo / ".optimizer/hints.md"
     hints.write_text(hints.read_text(encoding="utf-8") + "\n- H1: my own idea\n", encoding="utf-8")  # an edit
     private = require_private(repo).path
-    (private / "protected.sha256.json").write_text("{}", encoding="utf-8")  # a baseline was recorded
+    from test_review_findings import record_baseline
+
+    record_baseline(repo)  # a baseline was recorded, on the old version's files
 
     code, out = run("upgrade")
     assert code == 0, out

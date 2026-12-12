@@ -9,8 +9,8 @@
 │    ▀▀▀▀▀▀▀▀▀▀                                                                                              │
 ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│   YOUR TURN    round 3: 3 proposals to review  →  answer in the terminal running terminator run            │
-│                waiting 28m                                                                                 │
+│   YOUR TURN    round 3: choose among 3 proposals  →  answer in the terminal running terminator run         │
+│                (waiting 28m)                                                                               │
 ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ progress ────────────────────────────────────────────────────╮ ╭─ run ────────────────────────────────────╮
 │ best         c004  Revenue metric net of refunds (rebuild of  │ │ relaunches 0                             │
@@ -26,7 +26,7 @@
 │   2           normal       2          c004      ██████░░░░ 11/17        +4             +4         $2.80    │
 │   3           normal       3          …         ██████░░░░ 11/17        …              –          $1.40    │
 │                                                                                                            │
-│ trend  train fixed 0 → 7 → 11    ▃▅   ·   still improving   ·   stops after 2 rounds without promotion     │
+│ trend  train fixed 0 → 7 → 11   ▃▅  ·  still improving  ·  stops after 2 rounds without promotion          │
 ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ candidates · round 3 ─────────────────────────────────────────────────────────────────────────────────────╮
 │                                                                                                            │

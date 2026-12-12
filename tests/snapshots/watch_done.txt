@@ -26,8 +26,7 @@
 │   2           normal       2          c004      ██████░░░░ 11/17        +4             +4         $2.80    │
 │   3           normal       3          c011      █████████░ 16/17        +4             –          $1.40    │
 │                                                                                                            │
-│ trend  train fixed 0 → 7 → 11 → 16    ▃▅█   ·   still improving   ·   stops after 2 rounds without         │
-│ promotion                                                                                                  │
+│ trend  train fixed 0 → 7 → 11 → 16   ▃▅█  ·  still improving  ·  stops after 2 rounds without promotion    │
 ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ candidates · round 3 ─────────────────────────────────────────────────────────────────────────────────────╮
 │                                                                                                            │

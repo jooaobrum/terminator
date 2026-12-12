@@ -41,9 +41,17 @@ def load_config() -> dict:
 
 
 def private_dir(cfg: dict) -> Path:
-    """Set by `terminator` for every command (OPTIMIZER_PRIVATE_DIR); the config value is the legacy fallback."""
+    """Set by `terminator` for every command (OPTIMIZER_PRIVATE_DIR). Run by hand (`ledger.py rehash`, the stop hook
+    of a session terminator did not start), the clone's repo id names it: $TERMINATOR_HOME or ~/.terminator, then
+    the id. The config value is the legacy fallback."""
     env = os.environ.get("OPTIMIZER_PRIVATE_DIR")
-    return Path(env).resolve() if env else (ROOT / cfg["paths"]["private_dir"]).resolve()
+    if env:
+        return Path(env).resolve()
+    repo_id = OPT / ".bin" / "repo-id"
+    if repo_id.exists() and repo_id.read_text(encoding="utf-8").strip():
+        base = os.environ.get("TERMINATOR_HOME") or str(Path.home() / ".terminator")
+        return (Path(base).expanduser() / repo_id.read_text(encoding="utf-8").strip()).resolve()
+    return (ROOT / cfg["paths"]["private_dir"]).resolve()
 
 
 def read_jsonl(path: Path) -> list:
@@ -263,6 +271,10 @@ def run_cases(cfg: dict, jobs: list, progress: bool = False) -> list:
 def log_mlflow(cfg: dict, run_name: str, params: dict, rows: list, artifact_rows: list | None = None):
     """Log one evaluation to the local MLflow store. Returns the run id (or None if MLflow fails)."""
     try:
+        import logging
+
+        for name in ("mlflow", "alembic"):  # their INFO lines (store creation, hints) are not part of any screen
+            logging.getLogger(name).setLevel(logging.WARNING)
         import mlflow
 
         mlflow.set_tracking_uri(cfg["paths"]["mlflow_tracking_uri"])

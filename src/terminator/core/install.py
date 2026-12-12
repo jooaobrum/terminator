@@ -17,8 +17,8 @@ from terminator.core.errors import USAGE, TerminatorError
 from terminator.core.fs import Fs
 from terminator.core.project import detect_python
 from terminator.core.lock import ADOPTED, MERGED, OWNED, Entry, Lock, file_sha, sha256
-from terminator.core.repo import (GITIGNORE_ENTRIES, LOCK_PATH, REPO_ID_PATH, Private, check_outside, home,
-                                  new_repo_id, private_for, require_private)
+from terminator.core.repo import (GITIGNORE_ENTRIES, LOCK_PATH, REPO_ID_PATH, Private, check_outside,
+                                  folders_for_root, home, new_repo_id, private_for, require_private)
 
 GITIGNORE = ".gitignore"
 BLOCK_START, BLOCK_END = "# >>> terminator", "# <<< terminator"
@@ -45,6 +45,7 @@ class InitResult:
     written: list[str] = field(default_factory=list)
     adopted: list[str] = field(default_factory=list)
     replaced: list[str] = field(default_factory=list)
+    reused: bool = False  # the private folder of an earlier init of this repo: its frozen test set stays
 
 
 @dataclass
@@ -138,7 +139,22 @@ def _original_name(path: str) -> str:
 
 # --- init -----------------------------------------------------------------------------------------------
 
-def init(root: Path, adapter: Adapter, opts: InitOptions) -> InitResult:
+def _pick_private(root: Path, repo_id: Optional[str]) -> tuple[str, bool]:
+    """The id named, else the private folder an earlier init of this repo left (remove keeps it), else a new one."""
+    base = home()
+    if repo_id:
+        if not (base / repo_id / "origin.json").exists():
+            raise TerminatorError(f"no private folder named {repo_id} in {base}", USAGE,
+                                  fix="terminator init --relink <id>   (the ids are the folder names there)")
+        return repo_id, True
+    earlier = folders_for_root(root)
+    if earlier:
+        newest = max(earlier, key=lambda name: (base / name / "origin.json").stat().st_mtime)
+        return newest, True
+    return new_repo_id(root, base), False
+
+
+def init(root: Path, adapter: Adapter, opts: InitOptions, repo_id: Optional[str] = None) -> InitResult:
     if lockmod.read(root) is not None:
         raise TerminatorError("this repo is already set up", USAGE, fix="terminator upgrade")
     base = home()
@@ -163,10 +179,11 @@ def init(root: Path, adapter: Adapter, opts: InitOptions) -> InitResult:
         else:
             merged_docs[m.path] = None
 
-    repo_id = new_repo_id(root, base)
+    repo_id, reused = _pick_private(root, repo_id)
     private = private_for(root, repo_id)
     fs = Fs(root, private.path)
-    result = InitResult(adapter=adapter, lock=Lock(version=__version__, cli=adapter.name), private=private)
+    result = InitResult(adapter=adapter, lock=Lock(version=__version__, cli=adapter.name), private=private,
+                        reused=reused)
     entries = result.lock.files
 
     for f in files:
@@ -211,16 +228,16 @@ def _merge(fs: Fs, private: Private, target: Path, path: str, before: Optional[b
     return Entry(path, MERGED, sha256(after), original=original, part=part)
 
 
-def relink(root: Path, repo_id: str) -> Private:
+def relink(root: Path, repo_id: Optional[str]) -> tuple[Private, bool]:
+    """Link this clone of a set-up repo (the lock is committed, the repo id is per clone) to the private folder
+    named, else to the one this repo path already has, else to a new one. Returns it, and whether it existed."""
     lockmod.require(root)
+    repo_id, existed = _pick_private(root, repo_id)
     private = private_for(root, repo_id)
-    if not (private.path / "origin.json").exists():
-        raise TerminatorError(f"no private folder named {repo_id} in {home()}", USAGE,
-                              fix="terminator init --relink <id>   (the ids are the folder names there)")
     fs = Fs(root, private.path)
     fs.write(root / REPO_ID_PATH, (repo_id + "\n").encode("utf-8"))
     private.write_origin(root, repo_id)
-    return private
+    return private, existed
 
 
 # --- remove ---------------------------------------------------------------------------------------------

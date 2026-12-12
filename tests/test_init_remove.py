@@ -15,6 +15,12 @@ AGENTS = {"optimizer", "rationalizer", "analyzer", "builder", "researcher", "tra
 STOP = "python .optimizer/scripts/ledger.py stop-event --loop-only"
 
 
+@pytest.fixture(autouse=True)
+def clis_installed(standins):
+    """`init --yes` checks the chosen CLI is installed (criterion 20): both stand-ins are on PATH here."""
+    return standins
+
+
 README = Path(__file__).parent.parent / "README.md"
 
 
