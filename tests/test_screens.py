@@ -179,7 +179,8 @@ def tool_screen(text: str, repo: Path, home: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
-def test_tool_screens_snapshots(repo, home, standins, run, cli):
+def test_tool_screens_snapshots(repo, home, standins, run, cli, monkeypatch):
+    monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "stand-in")  # Copilot's sign-in reads as "signed in" on every machine
     code, out = run("version")
     assert code == 0
     check_snapshot(f"tool_01_version_{cli}", tool_screen(out, repo, home))

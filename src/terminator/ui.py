@@ -56,7 +56,9 @@ class AsciiStream:
 
 
 ascii_only = os.environ.get("TERMINATOR_ASCII") == "1" or not can_encode(getattr(sys.stdout, "encoding", None))
-console = Console(highlight=False, width=WIDTH, file=AsciiStream(sys.stdout) if ascii_only else None)
+# legacy_windows=False: Windows 10+ consoles take ANSI, and a redirected one would otherwise draw square boxes
+console = Console(highlight=False, width=WIDTH, file=AsciiStream(sys.stdout) if ascii_only else None,
+                  legacy_windows=False)
 if ascii_only:
     os.environ["TERMINATOR_ASCII"] = "1"  # the pinned scripts it starts draw ASCII too
 OK, BAD, WARN = "✓", "✗", "!"

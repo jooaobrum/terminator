@@ -42,9 +42,9 @@ from runtimes import AGENTS_DIR, CLI, HOOK_PATH, LABEL, RT, SPEC, hook_installed
 
 if wants_ascii():  # criterion 62: the same ASCII marks as terminator's own screens
     use_ascii()
-    console = Console(file=AsciiStream(sys.stdout))
+    console = Console(file=AsciiStream(sys.stdout), legacy_windows=False)
 else:
-    console = Console()
+    console = Console(legacy_windows=False)  # Windows 10+ consoles take ANSI: no square-box fallback
 PY = os.environ.get("PYTHON", sys.executable)
 OK, WARN, FAIL = "ok", "warn", "fail"
 MARK = {OK: Text("✓", style="bold green"), WARN: Text("!", style="bold yellow"), FAIL: Text("✗", style="bold red")}
@@ -86,7 +86,7 @@ def checks() -> list:
     if not found:
         add(FAIL, LABEL, f"{CLI} not found on PATH", f"install {LABEL}, then run `{CLI}` once to sign in")
     else:
-        _, version = quiet([CLI, "--version"])
+        _, version = quiet([found, "--version"])
         add(OK, LABEL, version.splitlines()[0] if version else found)
         logged = signed_in()
         if logged is True:
@@ -224,11 +224,12 @@ def cmd_doctor(_args) -> int:
 
 
 def open_agent(prompt: str) -> int:
-    if not shutil.which(CLI):
+    exe = shutil.which(CLI)  # the full path: on Windows the CLI is often `claude.cmd`, which a bare name misses
+    if not exe:
         console.print(f"[red]{CLI} not found.[/] Install {LABEL} and run `{CLI}` once to sign in.")
         return 1
     console.print(Text(f"Opening {LABEL} with:\n  {prompt}\n", style="grey70"))
-    return sh(RT.interactive_command(CLI, prompt))
+    return sh(RT.interactive_command(exe, prompt))
 
 
 def cmd_setup(args) -> int:

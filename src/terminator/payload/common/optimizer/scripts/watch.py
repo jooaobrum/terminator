@@ -738,9 +738,10 @@ if __name__ == "__main__":
         _fixed_now = datetime.fromisoformat(args.at).timestamp()
     if args.ascii or wants_ascii():
         use_ascii()
-    console = Console(width=args.width) if args.width else Console()
+    # legacy_windows=False: Windows 10+ consoles take ANSI, and a redirected one would otherwise draw square boxes
+    console = Console(width=args.width, legacy_windows=False) if args.width else Console(legacy_windows=False)
     if not args.width and not sys.stdout.isatty():
-        console = Console(width=WIDTH)
+        console = Console(width=WIDTH, legacy_windows=False)
     width = console.width
     if args.once:
         show(console, width)

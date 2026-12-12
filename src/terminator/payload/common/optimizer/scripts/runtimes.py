@@ -217,4 +217,4 @@ def hook_installed() -> bool:
 
 def signed_in():
     """True / False when the CLI can tell without a session; None when it cannot (read-only either way)."""
-    return RT.signed_in(CLI)
+    return RT.signed_in(cli_found() or CLI)
