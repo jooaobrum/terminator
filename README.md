@@ -32,6 +32,15 @@ has not run yet.
 - **one real round**: a full round with a real model on a sample agent, run by the owner; its ledger and
   `watch` output are attached to issue #1.
 
+**What blocks a session's `git push`, and what does not.** Three layers: the CLI's deny rule
+(`Bash(git push:*)`, `shell(git push)`), a session environment that points every push URL at a dead address and
+empties the credential helper, and no git or GitHub tokens in that environment. A session that deliberately undoes
+its own environment (for example `GIT_CONFIG_COUNT=0 git push`) gets past the second layer, and on a machine where
+git can sign in on its own (Git Credential Manager on Windows, a keychain on macOS) the push can then succeed. An
+agent with a shell can always undo a block set from inside that shell, so treat the block as a guard against
+accidents, not against a session that tries to push: keep the agent CLI's own permission prompts on for shell
+commands you do not allow, and give the remote branch protection.
+
 ## Install
 
 You need Python 3.10 or newer, git, and one agent CLI: [Claude Code CLI](https://docs.claude.com/en/docs/claude-code)
@@ -108,6 +117,7 @@ your judges (`runtime.python` in `.optimizer/config.yaml`); it needs `pyyaml`, `
 | `terminator status` | candidates and decisions; `--json` prints one object for CI and other agents | 0, 2 not set up |
 | `terminator logs` | the newest session log (`-n`) | 0 |
 | `terminator final` | the frozen test set and the full guard set on the best candidate (`--candidate`) | 0, 1 |
+| `terminator rehash` | after you changed a protected file yourself (`config.yaml` included): asks before it makes the current files the new reference | 0, 5 |
 | `terminator upgrade` | this repo's harness files to the installed version; your edits stay (`--json`) | 0, 2, 5 |
 | `terminator update` | installs the newest terminator with the installer you used | 0, 5 a run is going, 6 installer unknown |
 | `terminator remove` | deletes what `init` wrote; your own files stay (`--yes`, `--purge-private`) | 0, 2, 3 |

@@ -13,7 +13,7 @@ Run your coding agent interactively (`copilot` or `claude`), then ask: "Follow .
 
 The human then:
 1. reviews each line and appends the accepted ones to `.optimizer/data/train.jsonl`;
-2. runs `python .optimizer/scripts/ledger.py rehash` (data/ is a protected path);
+2. runs `terminator rehash` (data/ is a protected path);
 3. runs the baseline on them twice so the train filter has a reference:
    `python .optimizer/scripts/eval.py --candidates c000 --split train --ids s001,s002,...` (twice).
    Synthetic cases the baseline already passes are useless for train: remove them.

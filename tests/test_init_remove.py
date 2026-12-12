@@ -245,6 +245,16 @@ def test_remove_screen_counts_the_files_from_the_lock(repo, run, cli):  # screen
     assert "removed · git status shows only your own changes" in out
 
 
+def test_remove_count_leaves_out_the_files_it_keeps(repo, run, cli):  # screen 16, review note
+    run("init", "--yes", "--cli", cli)
+    n = len(lock(repo)["files"])
+    hints = repo / ".optimizer/hints.md"
+    hints.write_text(hints.read_text(encoding="utf-8") + "\nmine\n", encoding="utf-8")
+    code, out = run("remove", "--yes")
+    assert code == 0, out
+    assert f"removes the {n - 1} files terminator init created" in out and ".optimizer/hints.md" in out
+
+
 def test_init_twice_points_to_upgrade(repo, run, cli):
     run("init", "--yes", "--cli", cli)
     code, out = run("init", "--yes", "--cli", cli)

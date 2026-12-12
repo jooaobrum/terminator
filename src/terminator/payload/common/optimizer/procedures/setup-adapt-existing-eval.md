@@ -11,7 +11,7 @@ Your job is to wrap what exists, not to rebuild it. The human approves the resul
    (add every helper you create to `protected_paths` in the config).
    Do not edit `.optimizer/scripts/`, `.optimizer/procedures/`, the agent files (`.github/` or `.claude/`) or the run scripts.
    If the contract below cannot be met without changing them, stop and explain why in the report.
-3. Do not run `baseline.py`, `run_optimizer.sh`, `final_eval.py` or `ledger.py rehash`.
+3. Do not run `baseline.py`, `run_optimizer.sh`, `final_eval.py`, `ledger.py rehash` or `terminator rehash`.
    Never open anything outside this repository (the private folder of the harness lives there).
 4. When something is ambiguous (which dataset, which judge, how to map a field), ask the human.
    Write every assumption you make in the report.

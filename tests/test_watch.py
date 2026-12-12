@@ -92,7 +92,7 @@ def test_each_status_draws_its_bar_and_action_on_line_one(shop, status):  # crit
     action = {"RUNNING": "next decision: review of round", "YOUR TURN": "answer in the terminal running terminator run",
               "STALLED?": "terminator logs; Ctrl+C, then terminator run resumes",
               "STOPPED": "terminator run (continues from the ledger)",
-              "NEEDS A FIX": "restore them, or ledger.py rehash if you changed them",
+              "NEEDS A FIX": "restore them, or terminator rehash if you changed them",
               "FINISHED": "next: terminator final", "DONE": "review the diff and merge"}[status]
     assert action in first, first
     check_snapshot(f"watch_{status.strip('?').replace(' ', '_').lower()}", screen)

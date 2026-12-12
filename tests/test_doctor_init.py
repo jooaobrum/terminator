@@ -196,7 +196,7 @@ def test_init_writes_the_runtime_section(repo, standins, run):
     assert 'cli: "copilot"' in config and 'python: "uv run python"' in config and 'env_setup: "setUv"' in config
 
 
-def test_run_command_goes_into_the_adapter(repo, run):
+def test_run_command_goes_into_the_adapter(repo, standins, run):
     run("init", "--yes", "--cli", "claude", "--run-cmd", "python -m shop_agent.cli --question {question}")
     adapter = (repo / ".optimizer/adapter.py").read_text(encoding="utf-8")
     assert '[sys.executable, "-m", "shop_agent.cli", "--question", case["question"]]' in adapter

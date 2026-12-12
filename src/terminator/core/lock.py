@@ -32,7 +32,7 @@ class Entry:
     path: str
     mode: str
     sha256: Optional[str] = None  # content after terminator wrote it (owned, merged) or found (adopted)
-    original: Optional[str] = None  # merged: file name under <private>/originals, or None if init created it
+    original: Optional[str] = None  # merged, or owned after --force: the user's bytes under <private>/originals
     part: Optional[str] = None  # merged: what terminator added ("gitignore block", "stop hook")
 
     def to_json(self) -> dict:

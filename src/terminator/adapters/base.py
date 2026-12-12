@@ -47,6 +47,7 @@ class Adapter:
     install_hint: str  # one line that installs this CLI
     merged_json: tuple[MergedJson, ...] = field(default_factory=tuple)
     signed_in_probe: Callable[[str], Optional[bool]] = lambda exe: None
+    model_choices: tuple[str, ...] = ()  # offered by selection in `init`; ids that vary by account are typed
 
     def executable_path(self) -> Optional[str]:
         return shutil.which(os.environ.get(self.executable_env, self.executable))

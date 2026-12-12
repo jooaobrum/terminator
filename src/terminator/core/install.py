@@ -192,10 +192,13 @@ def init(root: Path, adapter: Adapter, opts: InitOptions, repo_id: Optional[str]
             entries.append(Entry(f.path, ADOPTED, sha256(target.read_bytes())))
             result.adopted.append(f.path)
             continue
-        if target.exists():
+        original = None
+        if target.exists():  # --force: the user's file is saved, and remove puts it back
             result.replaced.append(f.path)
+            original = _original_name(f.path)
+            fs.write(private.originals / original, target.read_bytes())
         fs.write(target, f.data)
-        entries.append(Entry(f.path, OWNED, sha256(f.data)))
+        entries.append(Entry(f.path, OWNED, sha256(f.data), original=original))
         result.written.append(f.path)
 
     # .gitignore: a marked block; the original bytes are kept so remove can put them back exactly
@@ -258,7 +261,12 @@ def remove(root: Path, purge_private: bool, dry_run: bool = False) -> RemoveResu
         elif e.mode == OWNED:
             if current is None:
                 continue
-            if current == e.sha256:
+            saved = private.originals / e.original if e.original else None
+            if current == e.sha256 and saved is not None and saved.exists():  # replaced by --force: put it back
+                if not dry_run:
+                    fs.write(target, saved.read_bytes())
+                result.restored.append(e.path)
+            elif current == e.sha256:
                 if not dry_run:
                     fs.delete(target)
                     fs.prune_empty_dirs(target, root)

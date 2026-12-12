@@ -20,7 +20,7 @@ def test_version_outside_a_repo(tmp_path, monkeypatch, home, run):
     assert "next: cd <your agent repo>; terminator init" in out
 
 
-def test_version_in_a_set_up_repo_names_harness_and_cli(repo, run):
+def test_version_in_a_set_up_repo_names_harness_and_cli(repo, standins, run):
     run("init", "--yes", "--cli", "claude")
     code, out = run("version")
     assert code == 0 and f"harness {__version__} · Claude Code CLI" in out

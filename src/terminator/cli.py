@@ -145,10 +145,10 @@ def _ask_init(root: Path, opts: install.InitOptions) -> install.InitOptions:
     if not infos[cli].found:
         raise TerminatorError(f"{ADAPTERS[cli].label} is not installed", PREREQUISITE, fix=ADAPTERS[cli].install_hint)
     adapter = ADAPTERS[cli]
-    strong = ask(questionary.text("Strong model (optimizer, builder, analyzer):",
-                                  default=opts.strong_model or adapter.default_models[0], style=_style()))
-    cheap = ask(questionary.text("Cheap model (trace summaries, scoring):",
-                                 default=opts.cheap_model or adapter.default_models[1], style=_style()))
+    strong = _ask_model("Strong model (optimizer, builder, analyzer):", adapter,
+                        opts.strong_model or adapter.default_models[0])
+    cheap = _ask_model("Cheap model (trace summaries, scoring):", adapter,
+                       opts.cheap_model or adapter.default_models[1])
     run_cmd = opts.run_cmd
     if not run_cmd:
         detected = detect_run_command(root)
@@ -163,11 +163,35 @@ def _ask_init(root: Path, opts: install.InitOptions) -> install.InitOptions:
                              ("another file", "type its path", "")], cases_path)
     if not cases:
         cases = ask(questionary.text("Where are your eval cases?", default=cases_path, style=_style()))
-    env_setup = ask(questionary.text("Command to run before each session (optional):", default=opts.env_setup,
-                                     style=_style()))
+    env_setup = opts.env_setup
+    if not env_setup:
+        env_setup = _ask_select("Command to run before each session (optional):",
+                                [("none", " sessions start in this shell's environment", ""),
+                                 ("a command", " type it, e.g. setUv or conda activate shop", "type")], "")
+        if env_setup == "type":
+            env_setup = ask(questionary.text("Command to run before each session:", style=_style()))
     return install.InitOptions(cli=cli, strong_model=strong.strip(), cheap_model=cheap.strip(), cases=cases.strip(),
                                python=opts.python, env_setup=env_setup.strip(), run_cmd=run_cmd,
                                force=opts.force, adopt=opts.adopt)
+
+
+def _ask_model(question: str, adapter, default: str) -> str:
+    """The CLI's own model names by selection; an id that varies by account (Copilot) is typed, or left for later."""
+    import questionary
+
+    known = list(adapter.model_choices)
+    if default and default not in known:
+        known.insert(0, default)
+    rows = [(m, "", m) for m in known]
+    rows.append(("another model id", " type it", "\x00type"))
+    if not adapter.model_choices:
+        rows.append(("set it later", " doctor flags the placeholder until you do", ""))
+    answer = _ask_select(question, rows, default if default else "")
+    if answer == "\x00type":
+        answer = questionary.text(question, style=_style()).ask()
+        if answer is None:
+            raise KeyboardInterrupt
+    return answer
 
 
 def cmd_doctor(_args) -> int:
@@ -217,7 +241,7 @@ def cmd_doctor(_args) -> int:
     return PREREQUISITE
 
 
-LOCKED = {"run", "baseline", "pilot"}  # these write the ledger and the worktrees: one at a time (criterion 27)
+LOCKED = {"run", "baseline", "pilot", "rehash"}  # these write the ledger and the worktrees: one at a time (criterion 27)
 
 
 def _forwarded(args) -> list[str]:
@@ -276,12 +300,13 @@ def cmd_upgrade(args) -> int:
 
 
 def cmd_update(args) -> int:
-    root = find_root(Path.cwd())
-    if root and lockmod.read(root) is not None:
-        holder = runlock.holder(require_private(root).path)
-        if holder and runlock.pid_alive(int(holder.get("pid") or 0)):
-            raise TerminatorError(f"a run holds the run lock (PID {holder.get('pid')}, {holder.get('command')})",
-                                  RUN_LOCK, fix="wait for it to end, or stop it first, then terminator update")
+    running = runlock.live_holders(home())  # a run in any repo, not only this one
+    if running:
+        folder, held = running[0]
+        origin = folder / "origin.json"
+        repo = json.loads(origin.read_text(encoding="utf-8")).get("repo_root", folder.name) if origin.exists() else folder.name
+        raise TerminatorError(f"a run holds the run lock in {repo} (PID {held.get('pid')}, {held.get('command')})",
+                              RUN_LOCK, fix="wait for it to end, or stop it first, then terminator update")
     installer = update.require()
     if sys.platform == "win32":
         log = home() / "update.log"
@@ -300,7 +325,7 @@ def cmd_update(args) -> int:
 def cmd_remove(args) -> int:
     root = require_root(Path.cwd())
     preview = install.remove(root, purge_private=False, dry_run=True)
-    total = len(lockmod.require(root).files)
+    total = len(preview.removed) + len(preview.restored) + len(preview.stripped)  # what it acts on; kept ones apart
     ui.remove_preview(total, preview)
     purge = args.purge_private
     if not purge and not args.yes:
@@ -382,6 +407,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("logs", help="the newest session log")
     p.add_argument("-n", type=int, help="lines to show (default 40)")
     p.set_defaults(func=cmd_loop)
+    sub.add_parser("rehash", help="accept your own edits to protected files (config.yaml included); asks first"
+                   ).set_defaults(func=cmd_loop)
     p = sub.add_parser("final", help="final test and full guard check of the best candidate")
     p.add_argument("--candidate", help="another candidate than the best")
     p.set_defaults(func=cmd_loop)

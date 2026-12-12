@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 from conftest import git, porcelain
 from terminator.core.repo import read_repo_id, require_private
@@ -112,3 +115,78 @@ def test_remove_after_use_leaves_git_status_clean(repo, standins, run):  # findi
     code, out = run("remove", "--yes")
     assert code == 0, out
     assert porcelain(repo) == []
+
+
+# --- the review's notes ------------------------------------------------------------------------------------
+
+def test_force_keeps_the_users_file_and_remove_puts_it_back(repo, standins, run):
+    agent = repo / ".claude/agents/builder.md"
+    agent.parent.mkdir(parents=True)
+    agent.write_text("my own builder\n", encoding="utf-8")
+    code, out = run("init", "--yes", "--cli", "claude", "--python", PY, "--force")
+    assert code == 0, out
+    assert "my own builder" not in agent.read_text(encoding="utf-8")
+    code, out = run("remove", "--yes")
+    assert code == 0, out
+    assert agent.read_text(encoding="utf-8") == "my own builder\n"
+
+
+def test_doctor_names_the_configured_cases_file(repo, standins, run):
+    code, out = run("init", "--yes", "--cli", "claude", "--python", PY, "--cases", "evals/cases.jsonl")
+    assert code == 0, out
+    code, out = run("doctor")
+    assert code != 0
+    assert "evals/cases.jsonl" in out and ".optimizer/data/cases.jsonl" not in out
+
+
+def test_update_waits_for_a_run_in_another_repo(repo, standins, run, home):
+    other = home / "other-repo-1a2b"
+    other.mkdir(parents=True)
+    (other / "origin.json").write_text(json.dumps({"repo_root": "/work/other-repo"}), encoding="utf-8")
+    (other / "run.lock").write_text(json.dumps({"pid": os.getpid(), "command": "run"}), encoding="utf-8")
+    code, out = run("update")
+    assert code == 5 and "/work/other-repo" in out
+
+
+def test_models_and_session_command_are_chosen_with_arrow_keys(repo, standins, run, monkeypatch):  # 19, 60
+    from terminator import cli as climod
+    from test_doctor_init import drive
+
+    monkeypatch.setattr(climod, "_interactive", lambda: True)
+    down = "\x1b[B"
+    # CLI: Enter · strong: down to sonnet · cheap: Enter (haiku) · run: Enter · cases: typed (none found) · session:
+    # down to "a command", then typed
+    with drive("\r" + down + "\r" + "\r" + "\r" + "\r" + down + "\r" + "setUv\r") as screen:
+        code, out = run("init", "--python", PY)
+    assert code == 0, out
+    drawn = screen.text()
+    assert "Strong model (optimizer, builder, analyzer): sonnet" in drawn
+    assert "model: sonnet" in (repo / ".claude/agents/builder.md").read_text(encoding="utf-8")
+    assert "setUv" in (repo / ".optimizer/config.yaml").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="drives a pseudo-terminal: POSIX only (the rehash code path is shared)")
+def test_rehash_accepts_a_config_change_after_the_baseline(repo, standins, run):  # review note: config.yaml
+    import pty
+
+    init(run)
+    record_baseline(repo)
+    config = repo / ".optimizer/config.yaml"
+    config.write_text(config.read_text(encoding="utf-8").replace("max_rounds:", "max_rounds: 7 #", 1),
+                      encoding="utf-8")
+    verify = pinned(repo, "import subprocess; raise SystemExit(subprocess.call([sys.executable, "
+                          "'.optimizer/scripts/ledger.py', 'verify']))")
+    assert verify.returncode != 0  # NEEDS A FIX
+    main_fd, child_fd = pty.openpty()
+    proc = subprocess.Popen([PY, "-m", "terminator", "rehash"], cwd=repo, stdin=child_fd, stdout=child_fd,
+                            stderr=child_fd)
+    os.close(child_fd)
+    seen = b""
+    while b"[y/N]" not in seen:
+        seen += os.read(main_fd, 1024)
+    os.write(main_fd, b"y\n")
+    assert proc.wait(timeout=60) == 0
+    os.close(main_fd)
+    verify = pinned(repo, "import subprocess; raise SystemExit(subprocess.call([sys.executable, "
+                          "'.optimizer/scripts/ledger.py', 'verify']))")
+    assert verify.returncode == 0, verify.stdout + verify.stderr

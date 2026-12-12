@@ -583,7 +583,7 @@ def main() -> None:
         stored = json.loads((private_dir(cfg) / "protected.sha256.json").read_text(encoding="utf-8"))
         changed = guarded_changes(cfg, stored)
         if changed:
-            print(f"Protected files changed since baseline: {changed}\nIf you changed them yourself, run: ledger.py rehash")
+            print(f"Protected files changed since baseline: {changed}\nIf you changed them yourself, run: terminator rehash")
             sys.exit(1)
         print("protected files OK")
 
@@ -641,13 +641,13 @@ def main() -> None:
             print(f"{cid}: REJECTED by the guard, {reason}")
         if main_changed or rejected:
             print(f"protected file changed: {(main_changed or [rejected[0][1].split(': ', 1)[1]])[0]}\n"
-                  "Restore it, or run ledger.py rehash if you changed it yourself.")
+                  "Restore it, or run terminator rehash if you changed it yourself.")
             sys.exit(TEST_SET_CHANGED)
         print("guard OK")
 
     elif args.cmd == "rehash":
         if not sys.stdin.isatty():
-            sys.exit("rehash needs a human at the terminal.")
+            sys.exit("rehash needs a human at the terminal: run terminator rehash in a terminal.")
         if input("Accept the current protected files as the new reference? [y/N] ").strip().lower() == "y":
             (private_dir(cfg) / "protected.sha256.json").write_text(json.dumps(sha256_protected(cfg), indent=1), encoding="utf-8")
             print("rehashed")

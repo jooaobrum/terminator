@@ -122,15 +122,16 @@ def checks() -> list:
 
     # Adapter and cases
     sys.path.insert(0, str(OPT))
+    cases_file = ((cfg.get("data") or {}).get("cases_file") or ".optimizer/data/cases.jsonl")  # the configured one
     try:
         import adapter
         cases = adapter.load_cases(cfg)
         bad = [c.get("id", "?") for c in cases if not all(k in c for k in ("id", "question", "expected_facts", "origin"))]
         add(FAIL if (not cases or bad) else OK, "cases (adapter.load_cases)",
             f"{len(cases)} cases" + (f" · missing fields in {bad[:3]}" if bad else ""),
-            "write .optimizer/data/cases.jsonl (see cases.example.jsonl), or run: terminator setup")
+            f"write {cases_file} (see .optimizer/data/cases.example.jsonl), or run: terminator setup")
     except FileNotFoundError as exc:
-        add(FAIL, "cases (adapter.load_cases)", f"file not found: {Path(exc.filename or '').name}", "terminator setup   (or write .optimizer/data/cases.jsonl)")
+        add(FAIL, "cases (adapter.load_cases)", f"file not found: {Path(exc.filename or '').name}", f"terminator setup   (or write {cases_file})")
     except Exception as exc:  # noqa: BLE001
         add(FAIL, "cases (adapter.load_cases)", f"{type(exc).__name__}: {str(exc)[:100]}", "terminator setup")
     source = (OPT / "adapter.py").read_text(encoding="utf-8")
@@ -155,7 +156,7 @@ def checks() -> list:
         add(OK, "baseline", " ".join(f"{k} {v}" for k, v in sizes.items()))
         code, msg = quiet([PY, str(OPT / "scripts" / "ledger.py"), "verify"])
         add(OK if code == 0 else FAIL, "protected files unchanged", "" if code == 0 else msg.splitlines()[-1][:120],
-            "if you changed them yourself: python .optimizer/scripts/ledger.py rehash")
+            "if you changed them yourself: terminator rehash")
     else:
         add(WARN, "baseline", "not run yet", "terminator pilot, then terminator baseline")
     return out
@@ -367,9 +368,14 @@ def cmd_final(args) -> int:
     return sh([PY, str(OPT / "scripts" / "final_eval.py"), "--candidate", cid])
 
 
+def cmd_rehash(_args) -> int:
+    """Accept your own edits to protected files (config.yaml included) as the new reference: asks first."""
+    return sh([PY, str(OPT / "scripts" / "ledger.py"), "rehash"])
+
+
 def run_next(code: int) -> str:
     if code == 4:
-        return "restore the protected file or the test set (or ledger.py rehash if you changed it), then terminator run"
+        return "restore the protected file or the test set (or terminator rehash if you changed it), then terminator run"
     if code != 0:
         return "terminator run (continues from the ledger)"
     loop = LEDGER_DIR / "loop.json"
@@ -425,10 +431,12 @@ def main() -> int:
     p.add_argument("--at", help=argparse.SUPPRESS)
     p = sub.add_parser("logs", help="newest session log"); p.add_argument("-n", type=int, default=40)
     p = sub.add_parser("final", help="final test + guard check"); p.add_argument("--candidate")
+    sub.add_parser("rehash", help="accept your own edits to protected files")
     args = parser.parse_args()
     commands = {None: cmd_home, "doctor": cmd_doctor, "setup": cmd_setup, "architecture": cmd_architecture,
                 "smoke": cmd_smoke, "pilot": cmd_pilot, "baseline": cmd_baseline, "run": cmd_run, "watch": cmd_watch,
-                "status": cmd_status, "logs": cmd_logs, "final": cmd_final}
+                "status": cmd_status, "logs": cmd_logs, "final": cmd_final,
+                "rehash": cmd_rehash}
     try:
         code = commands[args.cmd](args)
     except KeyboardInterrupt:

@@ -72,3 +72,14 @@ def hold(private_dir: Path, command: str) -> Iterator[None]:
     finally:
         if (holder(private_dir) or {}).get("pid") == os.getpid():
             path.unlink(missing_ok=True)
+
+
+def live_holders(base: Path) -> list[tuple[Path, dict]]:
+    """Every private folder under `base` whose run lock a live process holds: `update` waits for all of them,
+    since every repo's loop runs on the installed tool."""
+    found = []
+    for path in sorted(base.glob(f"*/{NAME}")) if base.is_dir() else []:
+        held = holder(path.parent)
+        if held and pid_alive(int(held.get("pid") or 0)):
+            found.append((path.parent, held))
+    return found

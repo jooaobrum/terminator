@@ -58,4 +58,5 @@ CLAUDE = Adapter(
     install_hint="npm install -g @anthropic-ai/claude-code   (then run `claude` once to sign in)",
     merged_json=(MergedJson(SETTINGS, add_stop_hook, strip_stop_hook, "stop hook"),),
     signed_in_probe=signed_in,
+    model_choices=("opus", "sonnet", "haiku"),
 )

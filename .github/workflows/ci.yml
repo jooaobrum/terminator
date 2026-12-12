@@ -51,22 +51,36 @@ jobs:
           terminator version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: terminator update, detached, from N to N+1 (criterion 45)
+      - name: terminator update, detached, from N to N+1, then upgrade a repo set up by N (criteria 43, 45)
         if: runner.os == 'Windows'
         shell: powershell
         run: |
           $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
+          $env:TERMINATOR_HOME = Join-Path $env:RUNNER_TEMP "terminator-home"
+          # a repo set up by the installed version N (a stand-in claude: init --yes checks the CLI is there)
+          $stub = Join-Path $env:RUNNER_TEMP "claude-stub.cmd"
+          Set-Content $stub "@echo 2.1.0 (Claude Code)"
+          $env:CLAUDE = $stub
+          $proj = Join-Path $env:RUNNER_TEMP "set-up-by-n"
+          New-Item -ItemType Directory $proj | Out-Null
+          git -C $proj init -q
+          git -C $proj -c user.email=ci@example.com -c user.name=ci commit -q --allow-empty -m init
+          Push-Location $proj
+          terminator init --yes --cli claude
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
           $next = Join-Path $env:RUNNER_TEMP "terminator-next"
           # a full repo (the checkout is shallow, and uv cannot fetch a tag from a shallow one)
           robocopy . $next /E /XD .git /NFL /NDL /NJH /NJS | Out-Null
           $init = Join-Path $next "src\terminator\__init__.py"
           (Get-Content $init) -replace '__version__ = ".*"', '__version__ = "9.9.9"' | Set-Content $init
+          # N+1 ships a changed procedure: upgrade must replace it in the repo set up by N
+          Add-Content (Join-Path $next "src\terminator\payload\common\optimizer\procedures\round-propose.md") "`nN+1 line"
           git -C $next init -q
           git -C $next add -A
           git -C $next -c user.email=ci@example.com -c user.name=ci commit -qm "N+1"
           git -C $next tag v9.9.9
           $env:TERMINATOR_SOURCE = "git+file:///" + ($next -replace '\\', '/') + "@v9.9.9"
-          $env:TERMINATOR_HOME = Join-Path $env:RUNNER_TEMP "terminator-home"
           terminator update
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $log = Join-Path $env:TERMINATOR_HOME "update.log"
@@ -78,6 +92,17 @@ jobs:
           $v = terminator version | Out-String
           $v
           if ($v -notmatch 'terminator 9\.9\.9') { exit 1 }
+          Push-Location $proj
+          $up = terminator upgrade --json | Out-String
+          $up
+          $j = $up | ConvertFrom-Json
+          if ($j.to -ne "9.9.9" -or $j.from -eq "9.9.9") { exit 1 }
+          if ($j.updated -notcontains ".optimizer/procedures/round-propose.md") { exit 1 }
+          if (-not (Select-String -Path ".optimizer\procedures\round-propose.md" -Pattern "N\+1 line" -Quiet)) { exit 1 }
+          $v = terminator version | Out-String
+          $v
+          if ($v -notmatch 'harness 9\.9\.9') { exit 1 }
+          Pop-Location
 
       - name: Tests
         run: uv run --python ${{ matrix.python }} --extra dev pytest -k "not test_pilot_passes"

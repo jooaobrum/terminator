@@ -111,7 +111,11 @@ def upgrade(root: Path) -> UpgradeResult:
             entries.append(_remerge(fs, root, e, adapter))
             continue
         if f is None:  # this version no longer ships the file
-            if e.mode == OWNED and current in (None, e.sha256):
+            saved = private.originals / e.original if e.original else None
+            if e.mode == OWNED and current in (None, e.sha256) and saved is not None and saved.exists():
+                fs.write(target, saved.read_bytes())  # it replaced yours with --force: yours comes back
+                result.removed.append(e.path)
+            elif e.mode == OWNED and current in (None, e.sha256):
                 fs.delete(target)
                 fs.prune_empty_dirs(target, root)
                 result.removed.append(e.path)
@@ -121,7 +125,8 @@ def upgrade(root: Path) -> UpgradeResult:
         data = _new_content(f, adapter, root)
         if e.mode == ADOPTED or current not in (None, e.sha256) or data is None:
             new = data if data is not None else f.data
-            if current != sha256(new):
+            shipped_changed = lock.version != __version__ and (e.mode == ADOPTED or sha256(new) != e.sha256)
+            if shipped_changed and current != sha256(new):  # only a version that changed the file has news
                 _write_beside(fs, target, new)
                 result.kept.append(e.path)
             entries.append(e)
@@ -129,7 +134,7 @@ def upgrade(root: Path) -> UpgradeResult:
         if current != sha256(data):
             fs.write(target, data)
             result.updated.append(e.path)
-        entries.append(Entry(e.path, OWNED, sha256(data)))
+        entries.append(Entry(e.path, OWNED, sha256(data), original=e.original))
 
     for path, f in incoming.items():  # new in this version
         target = root / path

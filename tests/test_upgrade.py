@@ -57,6 +57,9 @@ def test_upgrade_replaces_unedited_files_and_keeps_edits(repo, standins, run, cl
     old = make_old(repo, cli_name)
     hints = repo / ".optimizer/hints.md"
     hints.write_text(hints.read_text(encoding="utf-8") + "\n- H1: my own idea\n", encoding="utf-8")  # an edit
+    lock = lockmod.read(repo)  # the old version shipped another hints.md: this version has news for it
+    next(e for e in lock.files if e.path == ".optimizer/hints.md").sha256 = sha256(b"old hints\n")
+    lock.write(repo)
     private = require_private(repo).path
     from test_review_findings import record_baseline
 
@@ -100,7 +103,14 @@ def test_upgrade_keeps_adopted_files(repo, standins, run):  # criterion 42a
         if e.path == ".optimizer/hints.md":
             e.mode, e.sha256 = ADOPTED, sha256(b"mine\n")
     lock.write(repo)
-    code, out = run("upgrade")
+    code, out = run("upgrade")  # the same version: nothing new to show beside it
+    assert code == 0, out
+    assert hints.read_text(encoding="utf-8") == "mine\n"
+    assert not (repo / ".optimizer/hints.md.terminator-new").exists()
+    lock = lockmod.read(repo)
+    lock.version = OLD
+    lock.write(repo)
+    code, out = run("upgrade")  # from an older version: the new one is written beside it
     assert code == 0, out
     assert hints.read_text(encoding="utf-8") == "mine\n"
     assert (repo / ".optimizer/hints.md.terminator-new").exists()

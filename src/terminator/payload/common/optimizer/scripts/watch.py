@@ -494,7 +494,7 @@ def decide_status(cfg, state, rnd, r, max_rounds, cands, logs) -> tuple:
     if changed:
         more = f" and {len(changed) - 1} more" if len(changed) > 1 else ""
         return ("NEEDS A FIX", f"protected file{'s' * (len(changed) > 1)} changed",
-                "restore them, or ledger.py rehash if you changed them", Text(f"{changed[0]}{more}", style="bold red"))
+                "restore them, or terminator rehash if you changed them", Text(f"{changed[0]}{more}", style="bold red"))
     if rnd.get("status") == "awaiting_review":
         n = sum(1 for c in cands if c["round"] == r and c["status"] == "proposed")
         waiting = f"waiting {ago(last_at).replace(' ago', '')}" if last_at else ""  # drawn as (waiting 3m)

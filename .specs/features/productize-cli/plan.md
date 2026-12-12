@@ -387,7 +387,7 @@ What is claimed is what ran.
 | doctor fix `ids: /model in copilot` on Claude (screen 04) | the selected CLI's own model command | y - AD-004 |
 | `1 changed files` (screen 04) | `1 changed file` | y - AD-004 |
 | header badge `FINISHED` on DONE (screen 13) | `DONE` | y - AD-004 |
-| criterion 43: a test installs version N from a git tag | no release before 0.1.0 exists, so the test makes the repo look set up by an older version (lock version, older and dropped files) and upgrades it; once a tag exists, it can install it | n - at review |
+| criterion 43: a test installs version N from a git tag | no release before 0.1.0 exists, so the test makes the repo look set up by an older version (lock version, older and dropped files) and upgrades it; once a tag exists, it can install it. After review: the Windows CI step sets up a repo with the installed N, updates the tool to N+1 from a git tag, and upgrades that repo (the changed procedure is replaced, `version` shows harness N+1); the pilot after an upgrade still runs on the made-to-look-older repo | n - at review |
 | status bar wrapping its action onto line 2 at 110 columns (screens 07, 08, 11, 13) | status and action on the first line | y - AD-004 |
 | doctor banner `run round 3 ... doctor` and `Claude Code edition` (screens 04, 05) | `not set up yet` before init, and `<CLI> CLI` | y - AD-004 |
 | the pilot clone next to the repo (`<repo>-optimizer-pilot`, `<repo>-optimizer-pilot-private`) | under the private folder (`<private>/pilot/`) | n - S4, follows door 3 |
