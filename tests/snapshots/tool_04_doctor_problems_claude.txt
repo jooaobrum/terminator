@@ -1,7 +1,7 @@
 ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │  ▄▄▀▀▀▀▀▀▄▄  terminator  agent optimizer · Claude Code CLI  │
 │  ▄▀▀▀▀▀▀▀▀▀▀▀▀▄  improves your agent one round at a time: diagnose, propose, build, prove  │
-│ ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄  repo <repo>  │
+│ ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄  repo <path>  │
 │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  run  not set up yet  │
 │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  doctor  │
 │  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │

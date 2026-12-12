@@ -142,7 +142,13 @@ elif args.cmd == "check":
         f"{leaked} traces in .optimizer/mlflow.db: point the adapter at OPTIMIZER_TRACE_URI" if leaked else "")
     rnd = (state or {}).get("rounds", {}).get(1, {})
     steps = [s["step"] for s in rnd.get("steps", [])]
-    add(bool(steps), "propose session recorded ledger steps", " > ".join(steps))
+    if steps:
+        add(True, "propose session recorded ledger steps", " > ".join(steps))
+    else:  # say what the session did instead: the end of its log
+        logs = sorted((LEDGER_DIR / "sessions").glob("round1_propose*.log")) if (LEDGER_DIR / "sessions").exists() else []
+        tail = logs[-1].read_text(encoding="utf-8", errors="replace").strip().splitlines()[-3:] if logs else []
+        add(False, "propose session recorded ledger steps",
+            ("session log ends: " + " / ".join(l.strip()[:160] for l in tail)) if tail else "no session log")
     add(rnd.get("status") == "done", "round 1 finished", f"status {rnd.get('status')}, relaunches {rnd.get('relaunches')}")
     if cfg.get("trajectory", {}).get("enabled"):
         tree = subprocess.run([sys.executable, str(OPT / "scripts" / "goal_tree.py"), "check"], capture_output=True, text=True,

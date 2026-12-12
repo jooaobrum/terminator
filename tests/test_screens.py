@@ -175,6 +175,7 @@ def tool_screen(text: str, repo: Path, home: Path) -> str:
     text = re.sub(r"(?<![\w<>.])(/|[A-Za-z]:\\)[^\s│]*( agent\S*)?", "<path>", text).replace("\\", "/")
     text = text.replace(f"Python {platform.python_version()}", "Python <x.y.z>").replace(__version__, "<version>")
     text = re.sub(r"(·  )[^·\n]+?(  ·  <repo>|  ·  shop agent)", r"\1<os>\2", text)
+    text = text.replace("repo <repo>", "repo <path>")  # the banner cuts a long repo path short (Windows)
     lines = [re.sub(r" {2,}", "  ", line.replace("<path> │", "<path>  │")).rstrip() for line in text.splitlines()]
     return "\n".join(lines) + "\n"
 

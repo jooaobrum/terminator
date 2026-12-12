@@ -1,7 +1,7 @@
 ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │  ▄▄▀▀▀▀▀▀▄▄  terminator  agent optimizer · GitHub Copilot CLI  │
 │  ▄▀▀▀▀▀▀▀▀▀▀▀▀▄  improves your agent one round at a time: diagnose, propose, build, prove  │
-│ ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄  repo <repo>  │
+│ ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄  repo <path>  │
 │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  run  no baseline yet  │
 │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  doctor  │
 │  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │
