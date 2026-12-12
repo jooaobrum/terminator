@@ -16,12 +16,14 @@ optimizer never sees. It works the same on Windows (PowerShell only, no bash or 
 ## Support
 
 A combination is listed only once a run proved it, and each cell links to that run. A blank cell means it
-has not run yet. Windows is the target of this release and is not listed until its CI pilot passes.
+has not run yet.
 
 | OS | CLI | stand-in CI (every push) | `smoke --real` (signed in) | one real round (signed in) |
 | --- | --- | --- | --- | --- |
-| Ubuntu | Claude Code CLI | [passed](https://github.com/jooaobrum/terminator/actions/runs/48992351286/job/150689578791) | | |
-| Ubuntu | GitHub Copilot CLI | [passed](https://github.com/jooaobrum/terminator/actions/runs/48992351286/job/150689578849) | | |
+| Ubuntu | Claude Code CLI | [passed](https://github.com/jooaobrum/terminator/actions/runs/49004994559/job/150730365545) | | |
+| Ubuntu | GitHub Copilot CLI | [passed](https://github.com/jooaobrum/terminator/actions/runs/49004994559/job/150730365540) | | |
+| Windows (PowerShell) | Claude Code CLI | [passed](https://github.com/jooaobrum/terminator/actions/runs/49004994559/job/150730365587) | | |
+| Windows (PowerShell) | GitHub Copilot CLI | [passed](https://github.com/jooaobrum/terminator/actions/runs/49004994559/job/150730365639) | | |
 
 - **stand-in CI**: the whole loop (init, pilot, baseline, a round, guard, Ctrl+C) with scripted stand-ins for
   the two CLIs, on every push (`.github/workflows/ci.yml`).
