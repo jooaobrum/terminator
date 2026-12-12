@@ -12,11 +12,11 @@ from terminator import __version__, ui
 from terminator.adapters import ADAPTERS, get
 from terminator.core import install
 from terminator.core import lock as lockmod
-from terminator.core import runlock
-from terminator.core.errors import OK, PREREQUISITE, USAGE, TerminatorError
+from terminator.core import runlock, update, upgrade
+from terminator.core.errors import OK, PREREQUISITE, RUN_LOCK, UPDATE, USAGE, TerminatorError
 from terminator.core.project import (INSTALL_FIX, check_python, config_value, detect_cases, detect_run_command,
                                      private_data_in_repo, run_script)
-from terminator.core.repo import find_root, require_private, require_root
+from terminator.core.repo import find_root, home, require_private, require_root
 
 
 def _interactive() -> bool:
@@ -190,7 +190,7 @@ def cmd_loop(args) -> int:
     if getattr(args, "json", False) and lockmod.read(root) is None:  # door 4 before init: still one JSON object
         print(json.dumps(not_set_up(root), indent=2))
         return USAGE
-    lockmod.require(root)
+    lock = lockmod.require(root)
     private = require_private(root)
     setting = config_value(root, "runtime", "python") or "python"
     check = check_python(root, setting)
@@ -200,10 +200,46 @@ def cmd_loop(args) -> int:
     if check.missing:
         raise TerminatorError(f"{check.executable} is missing {', '.join(check.missing)}", PREREQUISITE,
                               fix=INSTALL_FIX)
+    if args.cmd == "run" and lock.version != __version__:  # criterion 43a: the run goes on, on the pinned scripts
+        ui.upgrade_available(lock.version)
     if args.cmd not in LOCKED:
         return run_script(root, private.path, _forwarded(args))
     with runlock.hold(private.path, args.cmd):
         return run_script(root, private.path, _forwarded(args))
+
+
+def cmd_upgrade(args) -> int:
+    root = require_root(Path.cwd())
+    private = require_private(root)
+    with runlock.hold(private.path, "upgrade"):  # never under a running loop
+        result = upgrade.upgrade(root)
+    if args.json:
+        print(json.dumps(result.to_json(), indent=2))
+    else:
+        ui.upgrade_done(result)
+    return OK
+
+
+def cmd_update(args) -> int:
+    root = find_root(Path.cwd())
+    if root and lockmod.read(root) is not None:
+        holder = runlock.holder(require_private(root).path)
+        if holder and runlock.pid_alive(int(holder.get("pid") or 0)):
+            raise TerminatorError(f"a run holds the run lock (PID {holder.get('pid')}, {holder.get('command')})",
+                                  RUN_LOCK, fix="wait for it to end, or stop it first, then terminator update")
+    installer = update.require()
+    if sys.platform == "win32":
+        log = home() / "update.log"
+        update.start_detached(installer, log)
+        ui.console.print(f"update started with {installer.name}, finishing after exit - see {ui.show_path(log)}")
+        ui.console.print(ui.next_line("terminator version"))
+        return OK
+    ui.console.print(f"updating with {installer.name}: {' '.join(installer.command)}")
+    code = update.run_now(installer)
+    if code != 0:
+        raise TerminatorError(f"{installer.name} failed (exit {code})", UPDATE, fix=update.manual_command())
+    ui.console.print(ui.next_line("terminator version"))
+    return OK
 
 
 def cmd_remove(args) -> int:
@@ -232,6 +268,12 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="cmd", metavar="<command>")
 
     sub.add_parser("version", help="tool version, agent CLIs found, and this repo's harness").set_defaults(func=cmd_version)
+    sub.add_parser("update", help="install the newest terminator with the installer you used").set_defaults(
+        func=cmd_update)
+    p = sub.add_parser("upgrade", help="this repo's harness files to the installed version; your edits stay")
+    p.add_argument("--yes", action="store_true", help="no prompts (upgrade never overwrites an edit)")
+    p.add_argument("--json", action="store_true", help="what changed, as one JSON object")
+    p.set_defaults(func=cmd_upgrade)
 
     p = sub.add_parser("init", help="write the harness into this repo")
     p.add_argument("--yes", action="store_true", help="no prompts: take the options given and the defaults")

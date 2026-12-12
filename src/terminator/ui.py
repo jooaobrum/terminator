@@ -103,6 +103,8 @@ def version(clis: list[CliInfo], repo: Optional[Path], harness: Optional[str], c
         head.append(f"{repo.name}: not set up yet", style="grey70")
     else:
         head.append(f"{repo.name}: harness {harness} · {cli_label}", style="grey70")
+        if harness != __version__:
+            head.append("  ·  upgrade available", style="bold yellow")
     console.print(head, soft_wrap=True)
 
     found = [c for c in clis if c.found]
@@ -119,6 +121,8 @@ def version(clis: list[CliInfo], repo: Optional[Path], harness: Optional[str], c
         step = "cd <your agent repo>; terminator init"
     elif harness is None:
         step = "terminator init"
+    elif harness != __version__:
+        step = "terminator upgrade"
     else:
         step = "terminator doctor"
     console.print(Text.assemble(("next: ", "grey70"), (step, "bold")))
@@ -184,6 +188,49 @@ def remove_preview(total: int, preview) -> None:
     if preview.stripped:
         console.print(Text(f"  only terminator's part is taken out of: {', '.join(preview.stripped)}", style="grey70"))
     console.print(Text("keeps: your edits listed above, your agent code, your git history", style="grey70"))
+
+
+def next_line(step: str) -> Text:
+    return Text.assemble(("next: ", "grey70"), (step, "bold"))
+
+
+def upgrade_available(harness: str) -> None:
+    console.print(Text.assemble(("upgrade available: ", "yellow"), (f"harness {harness} → {__version__}", "bold"),
+                                ("  (terminator upgrade)", "grey70")))
+
+
+def _kinds(paths: list[str]) -> str:
+    kinds = []
+    for word, test in (("scripts", "/scripts/"), ("procedures", "/procedures/"), ("agents", "/agents/")):
+        if any(test in p for p in paths):
+            kinds.append(word)
+    if any(not any(t in p for t in ("/scripts/", "/procedures/", "/agents/")) for p in paths):
+        kinds.append("other")
+    return f" ({', '.join(kinds)})" if kinds else ""
+
+
+def upgrade_done(result) -> None:
+    """Screen 15: what was replaced, what was kept because you edited it, and the next step."""
+    console.print(Text(f"harness {result.old_version} → {result.new_version}  ({result.adapter.label})", style="bold"))
+    changed = result.updated + result.added
+    n = len(changed)
+    if n:
+        console.print(Text.assemble((f"  {OK} updated   ", "green"), (f"{n} file{'s' * (n != 1)}{_kinds(changed)}", "")))
+    else:
+        console.print(Text(f"  {OK} up to date: no harness file needed a change", style="green"))
+    if result.removed:
+        console.print(Text(f"  {OK} removed   {', '.join(result.removed)}  (no longer part of the harness)",
+                           style="green"))
+    if result.kept:
+        console.print(Text.assemble((f"  {WARN} kept      ", "dark_orange"),
+                                    (", ".join(result.kept), ""), ("  (you edited them)", "")), soft_wrap=True)
+        console.print(Text("              new versions saved next to them as *.terminator-new: compare and merge",
+                           style="grey62"))
+    if result.rehash_error:
+        console.print(Text(f"  {BAD} protected-file hashes not refreshed: {result.rehash_error}", style="red"))
+    done = "protected-file hashes refreshed · lock file updated" if result.rehashed else "lock file updated"
+    console.print(Text(f"  {OK} {done}", style="green"))
+    console.print(next_line("terminator doctor"))
 
 
 def remove_done(result) -> None:

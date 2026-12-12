@@ -184,3 +184,23 @@ def test_ctrl_c_stops_cleanly_and_run_resumes(toy, run):  # criterion 28
     state = (toy / ".optimizer/ledger/state.yaml").read_text(encoding="utf-8")
     assert "best: c001" in state
     assert state.count("step: select") == 1  # round 1's propose ran once to the end: nothing recorded twice
+
+
+@pytest.mark.parametrize("cli", ["claude", "copilot"])
+def test_pilot_passes_after_upgrade(toy, run, cli):  # criterion 43
+    """A repo set up by an older version (its lock, older and dropped files, see test_upgrade.make_old), upgraded,
+    still passes the pilot."""
+    from test_upgrade import make_old
+
+    set_up(run, toy, cli)
+    make_old(toy, cli)
+    git(toy, "add", "-A")
+    git(toy, "commit", "-qm", "set up by the older version")
+    code, out = run("upgrade")
+    assert code == 0, out
+    git(toy, "add", "-A")
+    git(toy, "commit", "-qm", "upgrade")
+    code, out = run("pilot", "--ids", IDS, "--auto")
+    text = report(require_private(toy).path, toy)
+    assert code == 0, text + out[-3000:]
+    assert [r for r in re.findall(r"^\| (PASS|WARN|FAIL) \| (.+?) \|", text, flags=re.M) if r[0] != "PASS"] == []

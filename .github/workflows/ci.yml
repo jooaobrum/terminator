@@ -51,8 +51,33 @@ jobs:
           terminator version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: terminator update, detached, from N to N+1 (criterion 45)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
+          $next = Join-Path $env:RUNNER_TEMP "terminator-next"
+          git clone -q . $next
+          $init = Join-Path $next "src\terminator\__init__.py"
+          (Get-Content $init) -replace '__version__ = ".*"', '__version__ = "9.9.9"' | Set-Content $init
+          git -C $next -c user.email=ci@example.com -c user.name=ci commit -qam "N+1"
+          git -C $next tag v9.9.9
+          $env:TERMINATOR_SOURCE = "git+file:///" + ($next -replace '\\', '/') + "@v9.9.9"
+          $env:TERMINATOR_HOME = Join-Path $env:RUNNER_TEMP "terminator-home"
+          terminator update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $log = Join-Path $env:TERMINATOR_HOME "update.log"
+          for ($i = 0; $i -lt 150; $i++) {
+            if ((Test-Path $log) -and (Select-String -Path $log -Pattern '^exit ' -Quiet)) { break }
+            Start-Sleep -Seconds 2
+          }
+          if (Test-Path $log) { Get-Content $log }
+          $v = terminator version | Out-String
+          $v
+          if ($v -notmatch 'terminator 9\.9\.9') { exit 1 }
+
       - name: Tests
-        run: uv run --python ${{ matrix.python }} --extra dev pytest -k "not test_pilot_passes_every_check"
+        run: uv run --python ${{ matrix.python }} --extra dev pytest -k "not test_pilot_passes"
 
   pilot:
     # Criterion 26: the pilot with the stand-in CLIs passes every check, per OS and per CLI, on every push.
@@ -68,7 +93,5 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
-      - name: Pilot in "my agent ação" with the ${{ matrix.cli }} stand-in
-        env:
-          PYTHONUTF8: "1"
-        run: uv run --python 3.12 --extra dev pytest "tests/test_pilot.py::test_pilot_passes_every_check[${{ matrix.cli }}]"
+      - name: Pilot in "my agent ação" with the ${{ matrix.cli }} stand-in, fresh and after an upgrade (criterion 43)
+        run: uv run --python 3.12 --extra dev pytest tests/test_pilot.py -k "test_pilot_passes and ${{ matrix.cli }}"
