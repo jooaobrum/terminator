@@ -17,7 +17,8 @@ from terminator import __version__
 from terminator.adapters import CliInfo
 from terminator.core.errors import TerminatorError
 
-console = Console(highlight=False, soft_wrap=True, width=None if sys.stdout.isatty() or os.environ.get("COLUMNS") else 110)
+WIDTH = None if sys.stdout.isatty() or os.environ.get("COLUMNS") else 110  # 110 columns when not a terminal
+console = Console(highlight=False, width=WIDTH)
 OK, BAD, WARN = "✓", "✗", "!"
 
 
@@ -62,7 +63,7 @@ def version(clis: list[CliInfo], repo: Optional[Path], harness: Optional[str], c
         head.append(f"{repo.name}: not set up yet", style="grey70")
     else:
         head.append(f"{repo.name}: harness {harness} · {cli_label}", style="grey70")
-    console.print(head)
+    console.print(head, soft_wrap=True)
 
     found = [c for c in clis if c.found]
     line = Text("agent CLIs found: ", style="grey70")
@@ -72,7 +73,7 @@ def version(clis: list[CliInfo], repo: Optional[Path], harness: Optional[str], c
         if i:
             line.append("  ·  ", style="grey70")
         line.append_text(cli_line(info))
-    console.print(line)
+    console.print(line, soft_wrap=True)
 
     if repo is None:
         step = "cd <your agent repo>; terminator init"
@@ -110,7 +111,8 @@ def init_done(result) -> None:
     if result.replaced:
         console.print(Text(f"  replaced (--force): {', '.join(result.replaced)}", style="yellow"))
     console.print(Text.assemble((f"{OK} ", "green"), ("private folder (outside the repo): ", "bold"),
-                                (show_path(result.private.path), "cyan"), ("    test/val/guard, hashes, traces", "grey70")))
+                                (show_path(result.private.path), "cyan"), ("    test/val/guard, hashes, traces", "grey70")),
+                  soft_wrap=True)
     console.print(Text.assemble((f"{OK} ", "green"), ("nothing changed outside this repo and that folder", "bold")))
     console.print()
     steps = [
@@ -160,3 +162,80 @@ def error(exc: TerminatorError) -> None:
         console.print(Text(f"  {line}", style="grey70"))
     if exc.fix:
         console.print(Text.assemble(("  → ", "yellow"), (exc.fix, "yellow")))
+
+
+# --- banner (screens 02, 04, 05) -----------------------------------------------------------------------------
+
+LOGO_COLORS = {"W": "#f8fafc", "g": "#cbd5e1", "x": "#334155", "k": "#0b0f17", "c": "#22d3ee"}
+SKULL = [
+    ".....xxxxxx.....",
+    "...xxWWWWWWxx...",
+    "..xWWWWWWWWWgx..",
+    ".xWWWWWWWWWWWgx.",
+    ".xWWWWWWWWWWWgx.",
+    "xWWWWWWWWWWWWWgx",
+    "xWWkkkkWWkkkkWgx",
+    "xWkkkkkWWkkkkkgx",
+    "xWkkckkWWkkckkgx",
+    "xWWkkkkWWkkkkWgx",
+    ".xWWWWWkkWWWWgx.",
+    "..xxWWWkkWWWgx..",
+    "...xWWWWWWWgx...",
+    "...xWkWkWkWkx...",
+    "...xWkWkWkWkx...",
+    "....xxxxxxxx....",
+]
+
+
+def logo() -> Text:
+    """The same pixel skull as the watch screen (two pixel rows per text line)."""
+    out = Text(no_wrap=True)
+    for top, bottom in zip(SKULL[0::2], SKULL[1::2]):
+        for a, b in zip(top, bottom):
+            ca, cb = LOGO_COLORS.get(a), LOGO_COLORS.get(b)
+            if ca and cb:
+                out.append("▀", style=f"{ca} on {cb}")
+            elif ca or cb:
+                out.append("▀" if ca else "▄", style=ca or cb)
+            else:
+                out.append(" ")
+        out.append("\n")
+    out.rstrip()
+    return out
+
+
+def banner(label: str, repo: Optional[Path], run: str, command: str) -> Panel:
+    info = Table.grid(padding=(0, 1))
+    info.add_column(style="grey62")
+    info.add_column()
+    info.add_row("", Text.assemble(("terminator", "bold white"), (f"  agent optimizer · {label}", "grey62")))
+    info.add_row("", Text("improves your agent one round at a time: diagnose, propose, build, prove", style="italic grey70"))
+    info.add_row("repo", Text(str(repo) if repo else "not inside a repo", style="cyan"))
+    info.add_row("run", Text(run))
+    info.add_row("", Text(command, style="bold dark_orange"))
+    grid = Table.grid(padding=(0, 3))
+    grid.add_column()
+    grid.add_column()
+    grid.add_row(logo(), info)
+    return Panel(grid, border_style="cyan")
+
+
+# --- doctor before the project's Python can take over (screen 04 layout) ------------------------------------
+
+MARKS = {"ok": ("✓", "bold green"), "warn": ("!", "bold yellow"), "fail": ("✗", "bold red")}
+
+
+def doctor(label: str, repo: Optional[Path], run: str, rows: list[tuple[str, str, str, str]], next_step: str) -> None:
+    from rich.console import Group
+
+    console.print(banner(label, repo, run, "doctor"))
+    lines = []
+    for status, item, detail, fix in rows:
+        mark, style = MARKS[status]
+        line = Text.assemble((mark, style), " ", (f"{item:<40}", "bold"), (detail, "grey70"))
+        line.no_wrap, line.overflow = True, "ellipsis"
+        lines.append(line)
+        if status != "ok" and fix:
+            lines.append(Text(f"   → {fix}", style="yellow" if status == "warn" else "bold yellow"))
+    console.print(Panel(Group(*lines), title="checks", title_align="left", border_style="grey50"))
+    console.print(Panel(Text(next_step, style="bold green"), title="next", title_align="left", border_style="green"))

@@ -39,13 +39,20 @@ def repo(tmp_path, monkeypatch, home) -> Path:
     return path
 
 
+def flat(text: str) -> str:
+    """Screen text without box drawing and line wrapping, for asserting on sentences."""
+    import re
+
+    return " ".join(re.sub(r"[│╭╮╰╯─]", " ", text).split())
+
+
 @pytest.fixture
-def run(capsys):
-    """Run the CLI in-process; returns (exit code, stdout)."""
+def run(capfd):
+    """Run the CLI in-process; returns (exit code, stdout), child processes' output included."""
 
     def _run(*argv: str) -> tuple[int, str]:
         code = main(list(argv))
-        return code, capsys.readouterr().out
+        return code, capfd.readouterr().out
 
     return _run
 
@@ -58,3 +65,37 @@ def cli(request) -> str:
 
 AGENTS_DIR = {"claude": ".claude/agents", "copilot": ".github/agents"}
 HOOK = {"claude": ".claude/settings.json", "copilot": ".github/hooks/optimizer.json"}
+
+
+STANDINS = Path(__file__).parent / "standins"
+
+
+def make_exe(bin_dir: Path, name: str, script: Path) -> Path:
+    """A command `name` on PATH that runs `script` with this Python: a .cmd on Windows, a shebang script elsewhere."""
+    import os
+    import sys
+
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        exe = bin_dir / f"{name}.cmd"
+        exe.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+    else:
+        exe = bin_dir / name
+        exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
+        exe.chmod(0o755)
+    return exe
+
+
+@pytest.fixture
+def standins(tmp_path, monkeypatch) -> Path:
+    """`claude` and `copilot` stand-ins first on PATH (git and Python stay reachable)."""
+    import os
+
+    bin_dir = tmp_path / "standin-bin"
+    for name in ("claude", "copilot"):
+        make_exe(bin_dir, name, STANDINS / f"{name}.py")
+    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ["PATH"])
+    monkeypatch.delenv("CLAUDE", raising=False)
+    monkeypatch.delenv("COPILOT", raising=False)
+    monkeypatch.setenv("MLFLOW_DISABLE_AGENT_HINT", "1")
+    return bin_dir

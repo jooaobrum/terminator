@@ -1,6 +1,12 @@
 # Agent optimizer harness - configuration.
 # Paths are relative to the repository root (the folder that contains .optimizer/).
 
+runtime:
+  # Written by `terminator init`; change them with care.
+  cli: ""                # the agent CLI: claude | copilot
+  python: "python"       # how to start YOUR project's Python (it runs the harness scripts, your agent and judges)
+  env_setup: ""          # optional command run before each session, e.g. setUv (a function in your shell profile)
+
 target:
   name: my-agent
   # Files the optimizer is allowed to change (prompt, skills, AGENTS.md, tools, config, workflow).

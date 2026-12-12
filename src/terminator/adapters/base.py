@@ -44,6 +44,7 @@ class Adapter:
     agents_dir: str  # repo-relative folder of the 8 agents
     hook_path: str  # repo-relative file that holds the stop hook
     default_models: tuple[str, str]  # (strong, cheap); "" keeps the placeholder
+    install_hint: str  # one line that installs this CLI
     merged_json: tuple[MergedJson, ...] = field(default_factory=tuple)
     signed_in_probe: Callable[[str], Optional[bool]] = lambda exe: None
 

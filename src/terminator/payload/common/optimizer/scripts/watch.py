@@ -33,7 +33,6 @@ BUILD_STEPS = ["build", "filter_train", "eval_val", "guard", "decide", "lessons"
 STEP_LABELS = {"evaluate_parent": "parent", "awaiting_approval": "review", "filter_train": "train",
                "eval_val": "val", "guard": "guard"}
 NAME = "terminator"
-RUNTIME = "Claude Code" if (ROOT / ".claude" / "agents").exists() else "Copilot"
 MODE_STYLE = {"normal": "bold white on blue", "research": "bold white on magenta", "consolidate": "bold black on yellow"}
 STATUS_STYLE = {"proposed": "dim", "approved": "blue", "built": "cyan", "promoted": "bold green",
                 "discarded": "red", "rejected": "dim red", "build_rejected": "red"}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -14,6 +15,7 @@ from terminator.core import lock as lockmod
 from terminator.core import payload
 from terminator.core.errors import USAGE, TerminatorError
 from terminator.core.fs import Fs
+from terminator.core.project import detect_python
 from terminator.core.lock import ADOPTED, MERGED, OWNED, Entry, Lock, file_sha, sha256
 from terminator.core.repo import (GITIGNORE_ENTRIES, LOCK_PATH, REPO_ID_PATH, Private, check_outside, home,
                                   new_repo_id, private_for, require_private)
@@ -28,6 +30,9 @@ class InitOptions:
     strong_model: str = ""
     cheap_model: str = ""
     cases: str = ""
+    python: str = ""  # how to start the project's Python; "" = detect
+    env_setup: str = ""
+    run_cmd: str = ""  # how to run one case, with {question}; "" = keep the template for `terminator setup`
     force: bool = False
     adopt: bool = False
 
@@ -91,6 +96,42 @@ def _set_config_value(data: bytes, key: str, value: str) -> bytes:
     return pattern.sub(lambda m: f'{m.group(1)}{json.dumps(value)}', text, count=1).encode("utf-8")
 
 
+TEMPLATE_RUN = '[sys.executable, "-m", "my_agent.cli", "--question", case["question"], "--json"]'
+
+
+def run_command_code(cmd: str) -> str:
+    """`python -m shop_agent.cli --question {question}` -> the argv list adapter.run_case starts."""
+    tokens = shlex.split(cmd)
+    if not tokens or "{question}" not in tokens:
+        raise TerminatorError("the run command must contain {question}", USAGE,
+                              fix='e.g. --run-cmd "python -m my_agent.cli --question {question}"')
+    parts = []
+    for i, token in enumerate(tokens):
+        if i == 0 and token in ("python", "python3"):
+            parts.append("sys.executable")  # the project's Python that runs the harness (AD-006)
+        elif token == "{question}":
+            parts.append('case["question"]')
+        else:
+            parts.append(json.dumps(token))
+    return "[" + ", ".join(parts) + "]"
+
+
+def _customize(f: payload.PayloadFile, adapter: Adapter, opts: InitOptions, root: Path) -> payload.PayloadFile:
+    data = f.data
+    if f.path == ".optimizer/config.yaml":
+        data = _set_config_value(data, "cli", adapter.name)
+        data = _set_config_value(data, "python", opts.python or detect_python(root))
+        data = _set_config_value(data, "env_setup", opts.env_setup)
+        if opts.cases:
+            data = _set_config_value(data, "cases_file", opts.cases)
+    elif f.path == ".optimizer/adapter.py" and opts.run_cmd:
+        text = data.decode("utf-8")
+        if TEMPLATE_RUN not in text:
+            raise TerminatorError("the adapter template changed: cannot place the run command", USAGE)
+        data = text.replace(TEMPLATE_RUN, run_command_code(opts.run_cmd)).encode("utf-8")
+    return payload.PayloadFile(f.path, data)
+
+
 def _original_name(path: str) -> str:
     return path.replace("/", "__")
 
@@ -103,10 +144,7 @@ def init(root: Path, adapter: Adapter, opts: InitOptions) -> InitResult:
     base = home()
     check_outside(base, root)  # before anything is written
 
-    files = payload.files(adapter, opts.strong_model, opts.cheap_model)
-    if opts.cases:
-        files = [payload.PayloadFile(f.path, _set_config_value(f.data, "cases_file", opts.cases))
-                 if f.path == ".optimizer/config.yaml" else f for f in files]
+    files = [_customize(f, adapter, opts, root) for f in payload.files(adapter, opts.strong_model, opts.cheap_model)]
     existing = [f.path for f in files if (root / f.path).exists()]
     if existing and not (opts.force or opts.adopt):
         raise TerminatorError(

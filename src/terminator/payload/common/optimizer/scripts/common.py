@@ -35,7 +35,9 @@ def load_config() -> dict:
 
 
 def private_dir(cfg: dict) -> Path:
-    return (ROOT / cfg["paths"]["private_dir"]).resolve()
+    """Set by `terminator` for every command (OPTIMIZER_PRIVATE_DIR); the config value is the legacy fallback."""
+    env = os.environ.get("OPTIMIZER_PRIVATE_DIR")
+    return Path(env).resolve() if env else (ROOT / cfg["paths"]["private_dir"]).resolve()
 
 
 def read_jsonl(path: Path) -> list:

@@ -21,8 +21,7 @@ from pathlib import Path
 from agent_log import follow
 from common import LEDGER_DIR, OPT, ROOT, load_config, now
 
-RUNTIME = "claude" if (ROOT / ".claude" / "agents").exists() else "copilot"
-LABEL = {"claude": "Claude Code", "copilot": "Copilot CLI"}[RUNTIME]
+from runtimes import AGENTS_DIR, CLI, LABEL, RUNTIME  # noqa: E402  (the CLI this repo uses: config runtime.cli)
 LEDGER = str(OPT / "scripts" / "ledger.py")
 LOOP_FILE = LEDGER_DIR / "loop.json"
 CLAUDE_TOOLS = ["Read", "Edit", "Write", "MultiEdit", "Glob", "Grep", "Bash", "PowerShell", "Agent", "Task", "TodoWrite"]
@@ -47,7 +46,7 @@ def prepare_env() -> None:
 
 
 def cli_path() -> str:
-    name = os.environ.get("CLAUDE", "claude") if RUNTIME == "claude" else os.environ.get("COPILOT", "copilot")
+    name = CLI
     found = shutil.which(name)
     if not found:
         sys.exit(f"{name} not found. Install {LABEL} and sign in once (run `{name}`).")
@@ -64,7 +63,7 @@ def ledger(*args, capture: bool = True) -> subprocess.CompletedProcess:
 
 
 def model_placeholders() -> list:
-    agents = ROOT / (".claude" if RUNTIME == "claude" else ".github") / "agents"
+    agents = AGENTS_DIR
     return [a.name for a in sorted(agents.glob("*.md")) if "_MODEL_ID" in a.read_text(encoding="utf-8")]
 
 

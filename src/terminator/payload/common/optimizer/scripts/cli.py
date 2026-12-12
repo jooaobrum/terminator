@@ -37,11 +37,10 @@ except ImportError:
 
 from watch import LOGOS, NAME, logo  # noqa: E402  (same logo as the live view)
 import agent_loop  # noqa: E402
-from agent_loop import LABEL, RUNTIME  # noqa: E402
+from runtimes import AGENTS_DIR, CLI, HOOK_PATH, LABEL, RUNTIME, SPEC, hook_installed, signed_in  # noqa: E402
 
 console = Console()
 PY = os.environ.get("PYTHON", sys.executable)
-CLI = os.environ.get("CLAUDE", "claude") if RUNTIME == "claude" else os.environ.get("COPILOT", "copilot")
 OK, WARN, FAIL = "ok", "warn", "fail"
 MARK = {OK: Text("✓", style="bold green"), WARN: Text("!", style="bold yellow"), FAIL: Text("✗", style="bold red")}
 
@@ -74,7 +73,7 @@ def checks() -> list:
     add(OK if code == 0 else FAIL, "git repository", top if code == 0 else "not a git repository", "git init && git add -A && git commit -m init")
     code, dirty = quiet(["git", "status", "--porcelain", "--untracked-files=no"])
     if code == 0:
-        add(WARN if dirty else OK, "working tree committed", f"{len(dirty.splitlines())} changed files" if dirty else "clean",
+        add(WARN if dirty else OK, "working tree committed", (f"{len(dirty.splitlines())} changed file" + ("s" if len(dirty.splitlines()) != 1 else "")) if dirty else "clean",
             "git add -A && git commit -m 'harness'   (the baseline is the current commit)")
 
     # Agent CLI
@@ -84,40 +83,34 @@ def checks() -> list:
     else:
         _, version = quiet([CLI, "--version"])
         add(OK, LABEL, version.splitlines()[0] if version else found)
-        if RUNTIME == "claude":
-            code, auth = quiet([CLI, "auth", "status"])
-            try:
-                logged = json.loads(auth).get("loggedIn")
-            except (json.JSONDecodeError, AttributeError):
-                logged = None
-            if logged is True:
-                add(OK, "signed in")
-            elif logged is False:
-                add(FAIL, "signed in", "not signed in", "run `claude` once and sign in (or set ANTHROPIC_API_KEY)")
-            else:
-                add(WARN, "signed in", "could not tell (older CLI)", "terminator smoke")
+        logged = signed_in()
+        if logged is True:
+            add(OK, "signed in")
+        elif logged is False:
+            add(FAIL, "signed in", "not signed in", SPEC["sign_in_fix"])
         else:
-            add(WARN, "signed in", "Copilot CLI cannot be asked; the smoke test checks it", "terminator smoke")
+            add(WARN, "signed in", "could not tell without starting a session", "terminator smoke")
 
     # Harness files of this edition
-    agent_dir = ROOT / (".claude" if RUNTIME == "claude" else ".github") / "agents"
+    agent_dir = AGENTS_DIR
     agents = sorted(p.stem for p in agent_dir.glob("*.md"))
     need = {"optimizer", "rationalizer", "analyzer", "builder", "researcher", "trace-summarizer", "goal-tree", "trajectory-scorer"}
     add(OK if need <= set(agents) else FAIL, f"agents in {agent_dir.relative_to(ROOT).as_posix()}",
         f"{len(need & set(agents))} of {len(need)}" + (f" · missing {', '.join(sorted(need - set(agents)))}" if need - set(agents) else ""),
-        "copy the whole package folder, hidden folders included (see INSTALL.txt)")
+        "terminator upgrade   (puts back the agents terminator init wrote)")
     placeholders = agent_loop.model_placeholders()
     add(FAIL if placeholders else OK, "models set in the agent files", ", ".join(placeholders) or "",
-        f"replace STRONG_MODEL_ID / CHEAP_MODEL_ID in {agent_dir.relative_to(ROOT).as_posix()} (ids: /model in copilot)")
-    hook = ROOT / (".claude/settings.json" if RUNTIME == "claude" else ".github/hooks/optimizer.json")
-    add(OK if hook.exists() else WARN, f"stop hook ({hook.relative_to(ROOT).as_posix()})", "", f"copy {hook.relative_to(ROOT).as_posix()} from the package")
+        f"replace STRONG_MODEL_ID / CHEAP_MODEL_ID in {agent_dir.relative_to(ROOT).as_posix()} ({SPEC['model_hint']})")
+    hook = HOOK_PATH
+    add(OK if hook_installed() else WARN, f"stop hook ({hook.relative_to(ROOT).as_posix()})", "" if hook_installed() else "missing or changed",
+        "terminator upgrade   (puts the stop hook back)")
 
     # Config and private folder
     try:
         cfg = load_config()
         secret = private_dir(cfg)
         inside = ROOT.resolve() in secret.resolve().parents or secret.resolve() == ROOT.resolve()
-        add(FAIL if inside else OK, "private folder outside the repo", str(secret), "set paths.private_dir in .optimizer/config.yaml to ../<name>")
+        add(FAIL if inside else OK, "private folder outside the repo", str(secret), "set TERMINATOR_HOME to an absolute folder outside the repo")
     except Exception as exc:  # noqa: BLE001
         add(FAIL, ".optimizer/config.yaml", str(exc)[:120], "copy the package again, or fix the YAML")
         return out
@@ -182,11 +175,13 @@ def banner(subtitle: str = "") -> Panel:
     state = read_yaml(STATE_FILE) or {}
     info = Table.grid(padding=(0, 1))
     info.add_column(style="grey62"); info.add_column()
-    info.add_row("", Text(NAME, style="bold white") + Text(f"  agent optimizer · {LABEL} edition", style="grey62"))
+    info.add_row("", Text(NAME, style="bold white") + Text(f"  agent optimizer · {LABEL}", style="grey62"))
     info.add_row("", Text("improves your agent one round at a time: diagnose, propose, build, prove", style="italic grey70"))
     info.add_row("repo", Text(str(ROOT), style="cyan"))
     if state:
         info.add_row("run", Text(f"round {state.get('current_round')} · best {state.get('best')} · threshold +{state.get('promotion_threshold')}"))
+    else:
+        info.add_row("run", Text("no baseline yet"))
     if subtitle:
         info.add_row("", Text(subtitle, style="bold yellow"))
     grid = Table.grid(padding=(0, 3))

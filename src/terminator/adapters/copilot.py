@@ -34,5 +34,6 @@ COPILOT = Adapter(
     agents_dir=".github/agents",
     hook_path=".github/hooks/optimizer.json",
     default_models=("", ""),  # Copilot model ids vary by account: init asks, doctor flags the placeholders
+    install_hint="npm install -g @github/copilot   (then run `copilot` once and /login)",
     signed_in_probe=signed_in,
 )

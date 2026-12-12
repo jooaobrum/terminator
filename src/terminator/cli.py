@@ -11,7 +11,9 @@ from terminator import __version__, ui
 from terminator.adapters import ADAPTERS, get
 from terminator.core import install
 from terminator.core import lock as lockmod
-from terminator.core.errors import OK, USAGE, TerminatorError
+from terminator.core.errors import OK, PREREQUISITE, USAGE, TerminatorError
+from terminator.core.project import (INSTALL_FIX, check_python, config_value, detect_cases, detect_run_command,
+                                     private_data_in_repo, run_script)
 from terminator.core.repo import find_root, require_private, require_root
 
 
@@ -47,17 +49,115 @@ def cmd_init(args) -> int:
         private = install.relink(root, args.relink)
         ui.console.print(f"linked to {ui.show_path(private.path)}")
         return OK
-    cli: Optional[str] = args.cli
-    if cli is None:
-        if args.yes or not _interactive():
-            raise TerminatorError("no TTY - pass --yes and the options", USAGE,
-                                  fix="terminator init --yes --cli claude|copilot")
-        raise TerminatorError("guided init is not available yet - pass --cli", USAGE,
+    opts = install.InitOptions(cli=args.cli or "", strong_model=args.strong_model or "",
+                               cheap_model=args.cheap_model or "", cases=args.cases or "", python=args.python or "",
+                               env_setup=args.env_setup or "", run_cmd=args.run_cmd or "", force=args.force,
+                               adopt=args.adopt)
+    if args.yes:
+        if not opts.cli:
+            raise TerminatorError("--yes needs --cli", USAGE, fix="terminator init --yes --cli claude|copilot")
+    elif not _interactive():
+        raise TerminatorError("no TTY - pass --yes and the options", USAGE,
                               fix="terminator init --yes --cli claude|copilot")
-    opts = install.InitOptions(cli=cli, strong_model=args.strong_model or "", cheap_model=args.cheap_model or "",
-                               cases=args.cases or "", force=args.force, adopt=args.adopt)
-    ui.init_done(install.init(root, get(cli), opts))
+    else:
+        opts = _ask_init(root, opts)
+    ui.init_done(install.init(root, get(opts.cli), opts))
     return OK
+
+
+def _ask_init(root: Path, opts: install.InitOptions) -> install.InitOptions:
+    """Screen 02: every question by selection or with a detected default; Enter keeps it."""
+    import questionary
+
+    infos = {name: a.info() for name, a in ADAPTERS.items()}
+    found = [n for n, i in infos.items() if i.found]
+    if not found:
+        raise TerminatorError("no agent CLI found on PATH", PREREQUISITE,
+                              details=[f"{a.label}: {a.install_hint}" for a in ADAPTERS.values()],
+                              fix="install one, then run terminator init again")
+    first = opts.cli if opts.cli in found else found[0]
+    ui.console.print(ui.banner(ADAPTERS[first].label, root, "not set up yet", "init"))
+
+    def ask(question):
+        answer = question.ask()
+        if answer is None:
+            raise KeyboardInterrupt
+        return answer
+
+    choices = []
+    for name, info in infos.items():
+        sign = {True: "signed in", False: "not signed in", None: "sign-in not checked"}[info.signed_in]
+        title = f"{info.label}  {info.version} · {sign}" if info.found else f"{info.label}  not installed - show how"
+        choices.append(questionary.Choice(title, value=name))
+    cli = ask(questionary.select("Which agent CLI runs the optimizer?", choices=choices, default=first))
+    if not infos[cli].found:
+        raise TerminatorError(f"{ADAPTERS[cli].label} is not installed", PREREQUISITE, fix=ADAPTERS[cli].install_hint)
+    adapter = ADAPTERS[cli]
+    strong = ask(questionary.text("Strong model (optimizer, builder, analyzer):",
+                                  default=opts.strong_model or adapter.default_models[0]))
+    cheap = ask(questionary.text("Cheap model (trace summaries, scoring):",
+                                 default=opts.cheap_model or adapter.default_models[1]))
+    run_cmd = opts.run_cmd
+    if not run_cmd:
+        detected = detect_run_command(root)
+        run_choices = ([questionary.Choice(f"{detected}   found in pyproject.toml", value=detected)] if detected else [])
+        run_choices.append(questionary.Choice("I'll wire it with `terminator setup`   the agent CLI writes the adapter for you",
+                                              value=""))
+        run_cmd = ask(questionary.select("How do I run one case of your agent?", choices=run_choices, default=""))
+    cases_path, count = detect_cases(root)
+    cases = ask(questionary.text(f"Where are your eval cases?{f'  ({count} cases found)' if count else ''}",
+                                 default=opts.cases or cases_path))
+    env_setup = ask(questionary.text("Command to run before each session (optional):", default=opts.env_setup))
+    return install.InitOptions(cli=cli, strong_model=strong.strip(), cheap_model=cheap.strip(), cases=cases.strip(),
+                               python=opts.python, env_setup=env_setup.strip(), run_cmd=run_cmd,
+                               force=opts.force, adopt=opts.adopt)
+
+
+def cmd_doctor(_args) -> int:
+    """Checks only the tool can make, then hands over to the repo's pinned doctor in the project's Python."""
+    root = find_root(Path.cwd())
+    if root is None:
+        ui.doctor("agent CLI", None, "not set up yet",
+                  [("fail", "git repository", "not a git repository", "git init && git add -A && git commit -m init")],
+                  "git init && git add -A && git commit -m init")
+        return PREREQUISITE
+    try:
+        lock = lockmod.read(root)
+    except TerminatorError as exc:
+        ui.doctor("agent CLI", root, "not set up yet", [("fail", "lock file", exc.message, exc.fix)], exc.fix)
+        return exc.code
+    if lock is None:
+        rows = [("ok", "git repository", str(root), "")]
+        for a in ADAPTERS.values():
+            info = a.info()
+            rows.append(("ok", a.label, info.version, "") if info.found else ("warn", a.label, "not installed", a.install_hint))
+        rows.append(("fail", "harness", "not set up yet", "terminator init"))
+        found = [a.label for a in ADAPTERS.values() if a.info().found]
+        ui.doctor(found[0] if found else "agent CLI", root, "not set up yet", rows, "terminator init")
+        return PREREQUISITE
+    adapter = ADAPTERS[lock.cli]
+    rows = [("ok", "git repository", str(root), "")]
+    private = None
+    try:
+        private = require_private(root)
+        rows.append(("ok", "private folder outside the repo", str(private.path), ""))
+    except TerminatorError as exc:
+        rows.append(("fail", "private folder", exc.message, exc.fix))
+    for path in private_data_in_repo(root):
+        where = ui.show_path(private.path) if private else "the private folder"
+        rows.append(("fail", "private data inside the repo", path, f"move it to {where} and delete it from the repo"))
+    setting = config_value(root, "runtime", "python") or "python"
+    check = check_python(root, setting)
+    if not check.found:
+        rows.append(("fail", "your project's Python", f"{setting!r} does not start",
+                     "set runtime.python in .optimizer/config.yaml (e.g. .venv/bin/python or uv run python)"))
+    elif check.missing:
+        rows.append(("fail", "Python packages", f"{check.executable} · missing {', '.join(check.missing)}", INSTALL_FIX))
+    if private is not None and all(r[0] == "ok" for r in rows):
+        return OK if run_script(root, private.path, ["doctor"]) == 0 else PREREQUISITE
+    fails = [r for r in rows if r[0] == "fail"]
+    ui.doctor(adapter.label, root, f"harness {lock.version}", rows, fails[0][3].split("   ")[0])
+    return PREREQUISITE
 
 
 def cmd_remove(args) -> int:
@@ -93,10 +193,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--strong-model", help="model for optimizer, builder, analyzer")
     p.add_argument("--cheap-model", help="model for trace summaries and scoring")
     p.add_argument("--cases", help="your eval cases file, repo-relative (default .optimizer/data/cases.jsonl)")
+    p.add_argument("--python", help="how to start your project's Python (default: detected, e.g. .venv/bin/python)")
+    p.add_argument("--run-cmd", help="how to run one case, with {question}: python -m my_agent.cli --question {question}")
+    p.add_argument("--env-setup", help="command run before each session, e.g. setUv")
     p.add_argument("--adopt", action="store_true", help="keep harness files already in the repo, as yours")
     p.add_argument("--force", action="store_true", help="replace harness files already in the repo")
     p.add_argument("--relink", metavar="ID", help="link this clone to an existing private folder")
     p.set_defaults(func=cmd_init)
+
+    sub.add_parser("doctor", help="check everything, with the fix for each problem").set_defaults(func=cmd_doctor)
 
     p = sub.add_parser("remove", help="delete what init wrote; your own files stay")
     p.add_argument("--yes", action="store_true", help="no prompts; keeps the private folder")
