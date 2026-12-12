@@ -17,6 +17,12 @@ from pathlib import Path
 
 import yaml
 
+if os.name == "nt" and "core.longpaths" not in os.environ.get("GIT_CONFIG_PARAMETERS", ""):
+    # A round's worktree lives inside the repo (.optimizer/worktrees/<cid>/), which pushes the harness's deeper
+    # files past Windows' 260-character limit: every git these scripts start (sessions included) takes long paths.
+    os.environ["GIT_CONFIG_PARAMETERS"] = " ".join(
+        filter(None, [os.environ.get("GIT_CONFIG_PARAMETERS", ""), "'core.longpaths=true'"]))
+
 ROOT = Path(__file__).resolve().parents[2]          # repository root
 OPT = ROOT / ".optimizer"
 LEDGER_DIR = OPT / "ledger"
