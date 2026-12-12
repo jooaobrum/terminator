@@ -1,0 +1,11 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "python .optimizer/scripts/ledger.py stop-event --loop-only", "timeout": 30 }
+        ]
+      }
+    ]
+  }
+}

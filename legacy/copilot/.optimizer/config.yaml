@@ -1,0 +1,108 @@
+# Agent optimizer harness - configuration.
+# Paths are relative to the repository root (the folder that contains .optimizer/).
+
+target:
+  name: my-agent
+  # Files the optimizer is allowed to change (prompt, skills, AGENTS.md, tools, config, workflow).
+  editable_paths: ["src/", "AGENTS.md", "skills/", "config/"]
+  # Changes under these paths are flagged for human review before merge (code / workflow).
+  review_paths: ["src/"]
+
+paths:
+  # Outside the repo on purpose: test/val/guard cases, hashes and full val/guard results live here.
+  # The agent CLI's file tools only read inside the working directory, so the agent cannot open these files.
+  private_dir: "../optimizer-private"
+  # Optional team-shared lessons folder. Leave empty to disable. The agent only reads it.
+  global_lessons_dir: ""
+  mlflow_tracking_uri: "sqlite:///.optimizer/mlflow.db"
+  mlflow_experiment: "agent-optimizer"
+
+data:
+  # Input for baseline.py: one JSON object per line (see .optimizer/data/cases.example.jsonl).
+  cases_file: ".optimizer/data/cases.jsonl"
+  test_size: 30
+  # Share of the stable-fail cases (outside test) that go to train; the rest go to val.
+  train_fraction_of_failures: 0.6
+  seed: 42
+  # Pilot only (set by pilot.py in the pilot clone): keep just these case ids.
+  only_ids: []
+
+eval:
+  max_workers: 4        # parallel agent runs; lower it if your endpoint times out
+  timeout_s: 300        # per case, passed to adapter.run_case
+  retries: 2            # retries on exceptions (network, rate limit)
+  backoff_s: 5          # first backoff, doubled on each retry
+  guard_sample_size: 10
+
+builder:
+  # Repair passes the builder may make after its first review pass (review passes = 1 + this).
+  max_fix_attempts: 2
+  # Non-target train cases added to every review pass, to check the candidate still runs.
+  review_controls: 2
+
+complexity:
+  # Every N new rules (branches, or 5 keyword / regex entries) raise the val gain required by 1 case.
+  branches_per_case: 3
+  structural_branches_per_case: 6     # more room for a new mechanism found by research
+
+consolidation:
+  # When the rules added by promoted candidates since the last consolidation reach this budget, or two
+  # promoted candidates changed the same file, the next round must propose a `consolidate` candidate.
+  rule_debt_budget: 8
+
+research:
+  # A round starts with web research when the previous round promoted nothing, or promoted a candidate
+  # that fixed less than this share of the remaining train failures.
+  min_coverage: 0.2
+  max_per_run: 2
+
+loop:
+  max_rounds: 5
+  max_hypotheses_per_round: 5
+  stop_after_rounds_without_promotion: 2
+  max_session_relaunches: 2
+
+promotion:
+  # Minimum net number of cases that must flip to PASS on val (vs the parent).
+  # baseline.py raises it if the baseline is noisier than this.
+  min_net_gain: 3
+  # Pilot only (set by pilot.py): fixed threshold instead of the noise-based one.
+  override_threshold: null
+
+data_check:
+  # Read-only command the diagnosis uses to check that the expected data exists.
+  # Example: "python -m my_agent.tools.warehouse_query --readonly --sql"
+  command: ""
+
+root_cause_categories:
+  - tool_not_called
+  - wrong_tool_arguments
+  - ambiguous_tool_or_skill_description
+  - synthesis_or_reasoning_error
+  - wrong_logic_in_code          # a code step (node, tool, formatter, query builder) implements the rule wrongly
+  - wrong_or_missing_context     # a definition, prompt text, skill or config value the agent uses is wrong or absent
+  - guideline_violation
+  - data_gap            # out of scope for the optimizer: report it, do not "fix" it with prompts
+  - judge_error         # the evaluator was wrong, not the agent
+
+# The optimizer must never change these. baseline.py hashes them; run_optimizer verifies
+# the hashes before every session, and ledger.py rejects candidates that touch them.
+protected_paths:
+  - ".optimizer/scripts/"
+  - ".optimizer/adapter.py"
+  - ".optimizer/config.yaml"
+  - ".optimizer/data/"
+  - ".optimizer/levers/"
+  - ".optimizer/procedures/"
+  - ".optimizer/framework-skills/"
+  - ".github/agents/"        # Copilot edition
+  - ".github/hooks/"
+  - ".claude/"               # Claude Code edition
+  - "terminator"             # launchers (both editions)
+  - "terminator.ps1"
+  - "terminator.cmd"
+
+# Goal tree and trajectory scores (partial credit per phase of a run; never used to promote).
+trajectory:
+  enabled: true
+  max_cases_per_candidate: 4    # train target cases scored per candidate that passed the train filter
