@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / py${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.12"]
+        include:
+          - os: ubuntu-latest
+            python: "3.10"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install the tool the way a user does (uv tool install)
+        run: uv tool install --python ${{ matrix.python }} .
+
+      - name: terminator version (bash)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          terminator version
+
+      - name: terminator version (PowerShell 5.1)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
+          terminator version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: terminator version (PowerShell 7)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
+          terminator version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Tests
+        run: uv run --python ${{ matrix.python }} --extra dev pytest

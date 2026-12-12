@@ -1,0 +1,3 @@
+{"id": "q001", "question": "Which lots were affected by the recipe change last week?", "expected_facts": ["Lots L123 and L456 ran the new recipe", "The change was applied on 2026-11-03"], "origin": "capability", "feedback_category": "incomplete_answer", "feedback_note": "missed lot L456"}
+{"id": "q002", "question": "Who owns the dashboard for line 3?", "expected_facts": ["The owner is the line 3 process team"], "origin": "regression", "feedback_category": null, "feedback_note": "thumbs up"}
+{"id": "q003", "question": "Summarize the open actions from the last review.", "expected_facts": ["Three actions are open", "Action A2 is overdue"], "origin": "capability", "feedback_category": "wrong_source", "feedback_note": "cited an old document"}

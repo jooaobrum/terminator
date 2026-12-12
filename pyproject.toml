@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "terminator"
+dynamic = ["version"]
+description = "Agent optimizer harness: improves your agent one round at a time, with Claude Code CLI or GitHub Copilot CLI."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Proprietary" }
+dependencies = [
+    "pyyaml>=6",
+    "mlflow>=2.14",
+    "rich>=13",
+    "questionary>=2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+terminator = "terminator.cli:main"
+
+[tool.hatch.version]
+path = "src/terminator/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/terminator"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

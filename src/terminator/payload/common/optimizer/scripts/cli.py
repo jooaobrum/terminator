@@ -1,0 +1,364 @@
+"""terminator - one command for the whole harness (Claude Code or GitHub Copilot CLI edition).
+
+    terminator                 home screen: where you are, what is missing, the next command to run
+    terminator doctor          check everything the harness needs, with the fix for each problem
+    terminator setup           open the agent CLI on the setup procedure (wires your eval, dataset and judges)
+    terminator architecture    open the agent CLI on the architecture procedure (writes .optimizer/architecture.md)
+    terminator smoke           check your agent CLI (about 6 short sessions)
+    terminator pilot           2-3 cases, one round, in a throwaway clone   [--ids q1,q2,q3] [--force] [--auto]
+    terminator baseline        2 runs per case, labels, splits, frozen test set
+    terminator run             the optimization loop                         [--auto]
+    terminator watch           live view (second terminal)                   [--logo skull|visor|heavy|flex]
+    terminator status          candidates, decisions, mode of the next round
+    terminator logs            the newest session log                         [-n 40]
+    terminator final           final test + full guard check (you, at a terminal) [--candidate cXXX]
+
+Started by a launcher at the repository root: terminator.ps1 / terminator.cmd (Windows) or terminator (bash).
+Everything else runs in Python, so no bash is needed on Windows.
+"""
+import argparse
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from common import LEDGER_DIR, OPT, ROOT, STATE_FILE, load_config, private_dir, read_yaml
+
+try:
+    from rich.console import Console, Group
+    from rich.panel import Panel
+    from rich.table import Table
+    from rich.text import Text
+except ImportError:
+    sys.exit("terminator needs rich: pip install rich (or uv add rich)")
+
+from watch import LOGOS, NAME, logo  # noqa: E402  (same logo as the live view)
+import agent_loop  # noqa: E402
+from agent_loop import LABEL, RUNTIME  # noqa: E402
+
+console = Console()
+PY = os.environ.get("PYTHON", sys.executable)
+CLI = os.environ.get("CLAUDE", "claude") if RUNTIME == "claude" else os.environ.get("COPILOT", "copilot")
+OK, WARN, FAIL = "ok", "warn", "fail"
+MARK = {OK: Text("✓", style="bold green"), WARN: Text("!", style="bold yellow"), FAIL: Text("✗", style="bold red")}
+
+
+def sh(args: list, **kw) -> int:
+    """Run a command in the repository with the terminal attached; return its exit code."""
+    return subprocess.run(args, cwd=ROOT, **kw).returncode
+
+
+def quiet(args: list) -> tuple:
+    try:
+        p = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+        return p.returncode, (p.stdout + p.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 1, str(exc)
+
+
+def checks() -> list:
+    """(status, item, detail, fix) for everything the harness needs, in the order you would fix them."""
+    out = []
+    add = lambda status, item, detail="", fix="": out.append((status, item, detail, fix))  # noqa: E731
+
+    # Python packages
+    missing = [m for m in ("yaml", "mlflow", "rich", "questionary") if not importlib.util.find_spec(m)]
+    add(FAIL if missing else OK, "Python packages", f"{PY}" + (f" · missing {', '.join(missing)}" if missing else ""),
+        "pip install pyyaml mlflow rich questionary   (or: uv add pyyaml mlflow rich questionary)")
+
+    # Git
+    code, top = quiet(["git", "rev-parse", "--show-toplevel"])
+    add(OK if code == 0 else FAIL, "git repository", top if code == 0 else "not a git repository", "git init && git add -A && git commit -m init")
+    code, dirty = quiet(["git", "status", "--porcelain", "--untracked-files=no"])
+    if code == 0:
+        add(WARN if dirty else OK, "working tree committed", f"{len(dirty.splitlines())} changed files" if dirty else "clean",
+            "git add -A && git commit -m 'harness'   (the baseline is the current commit)")
+
+    # Agent CLI
+    found = shutil.which(CLI)
+    if not found:
+        add(FAIL, LABEL, f"{CLI} not found on PATH", f"install {LABEL}, then run `{CLI}` once to sign in")
+    else:
+        _, version = quiet([CLI, "--version"])
+        add(OK, LABEL, version.splitlines()[0] if version else found)
+        if RUNTIME == "claude":
+            code, auth = quiet([CLI, "auth", "status"])
+            try:
+                logged = json.loads(auth).get("loggedIn")
+            except (json.JSONDecodeError, AttributeError):
+                logged = None
+            if logged is True:
+                add(OK, "signed in")
+            elif logged is False:
+                add(FAIL, "signed in", "not signed in", "run `claude` once and sign in (or set ANTHROPIC_API_KEY)")
+            else:
+                add(WARN, "signed in", "could not tell (older CLI)", "terminator smoke")
+        else:
+            add(WARN, "signed in", "Copilot CLI cannot be asked; the smoke test checks it", "terminator smoke")
+
+    # Harness files of this edition
+    agent_dir = ROOT / (".claude" if RUNTIME == "claude" else ".github") / "agents"
+    agents = sorted(p.stem for p in agent_dir.glob("*.md"))
+    need = {"optimizer", "rationalizer", "analyzer", "builder", "researcher", "trace-summarizer", "goal-tree", "trajectory-scorer"}
+    add(OK if need <= set(agents) else FAIL, f"agents in {agent_dir.relative_to(ROOT).as_posix()}",
+        f"{len(need & set(agents))} of {len(need)}" + (f" · missing {', '.join(sorted(need - set(agents)))}" if need - set(agents) else ""),
+        "copy the whole package folder, hidden folders included (see INSTALL.txt)")
+    placeholders = agent_loop.model_placeholders()
+    add(FAIL if placeholders else OK, "models set in the agent files", ", ".join(placeholders) or "",
+        f"replace STRONG_MODEL_ID / CHEAP_MODEL_ID in {agent_dir.relative_to(ROOT).as_posix()} (ids: /model in copilot)")
+    hook = ROOT / (".claude/settings.json" if RUNTIME == "claude" else ".github/hooks/optimizer.json")
+    add(OK if hook.exists() else WARN, f"stop hook ({hook.relative_to(ROOT).as_posix()})", "", f"copy {hook.relative_to(ROOT).as_posix()} from the package")
+
+    # Config and private folder
+    try:
+        cfg = load_config()
+        secret = private_dir(cfg)
+        inside = ROOT.resolve() in secret.resolve().parents or secret.resolve() == ROOT.resolve()
+        add(FAIL if inside else OK, "private folder outside the repo", str(secret), "set paths.private_dir in .optimizer/config.yaml to ../<name>")
+    except Exception as exc:  # noqa: BLE001
+        add(FAIL, ".optimizer/config.yaml", str(exc)[:120], "copy the package again, or fix the YAML")
+        return out
+
+    # Adapter and cases
+    sys.path.insert(0, str(OPT))
+    try:
+        import adapter
+        cases = adapter.load_cases(cfg)
+        bad = [c.get("id", "?") for c in cases if not all(k in c for k in ("id", "question", "expected_facts", "origin"))]
+        add(FAIL if (not cases or bad) else OK, "cases (adapter.load_cases)",
+            f"{len(cases)} cases" + (f" · missing fields in {bad[:3]}" if bad else ""),
+            "write .optimizer/data/cases.jsonl (see cases.example.jsonl), or run: terminator setup")
+    except FileNotFoundError as exc:
+        add(FAIL, "cases (adapter.load_cases)", f"file not found: {Path(exc.filename or '').name}", "terminator setup   (or write .optimizer/data/cases.jsonl)")
+    except Exception as exc:  # noqa: BLE001
+        add(FAIL, "cases (adapter.load_cases)", f"{type(exc).__name__}: {str(exc)[:100]}", "terminator setup")
+    source = (OPT / "adapter.py").read_text(encoding="utf-8")
+    template = "NotImplementedError" in source or "my_agent.cli" in source
+    add(FAIL if template else OK, "adapter wired (your agent + judges)", "still the template" if template else "",
+        "terminator setup   (the agent wires your eval, dataset and judges, then checks parity)")
+
+    # Context the optimizer reads
+    arch = OPT / "architecture.md"
+    add(OK if arch.exists() and arch.stat().st_size > 500 else WARN, "architecture document",
+        "missing" if not arch.exists() else ("" if arch.stat().st_size > 500 else "almost empty"),
+        "terminator architecture")
+    hints = (OPT / "hints.md").read_text(encoding="utf-8") if (OPT / "hints.md").exists() else ""
+    filled = any(l.strip().startswith("- D") or l.strip().startswith("- H") for l in hints.splitlines() if "example" not in l.lower())
+    add(OK if filled else WARN, "hints.md (context, domain hints, ideas)", "" if filled else "only the template",
+        "edit .optimizer/hints.md: what the agent is for, domain hints D1.., ideas H1..")
+
+    # Run state
+    state = read_yaml(STATE_FILE)
+    if state:
+        sizes = state.get("split_sizes", {})
+        add(OK, "baseline", " ".join(f"{k} {v}" for k, v in sizes.items()))
+        code, msg = quiet([PY, str(OPT / "scripts" / "ledger.py"), "verify"])
+        add(OK if code == 0 else FAIL, "protected files unchanged", "" if code == 0 else msg.splitlines()[-1][:120],
+            "if you changed them yourself: python .optimizer/scripts/ledger.py rehash")
+    else:
+        add(WARN, "baseline", "not run yet", "terminator pilot, then terminator baseline")
+    return out
+
+
+def next_step(results: list) -> str:
+    fails = [r for r in results if r[0] == FAIL]
+    if fails:
+        return fails[0][3].split("   ")[0]
+    state = read_yaml(STATE_FILE)
+    if not state:
+        return "terminator pilot   (then: terminator baseline)"
+    if state.get("final"):
+        return "done: review the merge (README section 11)"
+    _, nxt = quiet([PY, str(OPT / "scripts" / "ledger.py"), "next"])
+    if " stop" in f" {nxt.splitlines()[0] if nxt else ''}":
+        return f"terminator final   (best: {state['best']})"
+    return "terminator run   (and terminator watch in a second terminal)"
+
+
+def banner(subtitle: str = "") -> Panel:
+    state = read_yaml(STATE_FILE) or {}
+    info = Table.grid(padding=(0, 1))
+    info.add_column(style="grey62"); info.add_column()
+    info.add_row("", Text(NAME, style="bold white") + Text(f"  agent optimizer · {LABEL} edition", style="grey62"))
+    info.add_row("", Text("improves your agent one round at a time: diagnose, propose, build, prove", style="italic grey70"))
+    info.add_row("repo", Text(str(ROOT), style="cyan"))
+    if state:
+        info.add_row("run", Text(f"round {state.get('current_round')} · best {state.get('best')} · threshold +{state.get('promotion_threshold')}"))
+    if subtitle:
+        info.add_row("", Text(subtitle, style="bold yellow"))
+    grid = Table.grid(padding=(0, 3))
+    grid.add_column(); grid.add_column()
+    grid.add_row(logo(), info)
+    return Panel(grid, border_style="cyan")
+
+
+def show_checks(results: list) -> None:
+    lines = []
+    for status, item, detail, fix in results:
+        line = Text.assemble(MARK[status], " ", (f"{item:<40}", "bold"), (detail, "grey70"))
+        line.no_wrap, line.overflow = True, "ellipsis"
+        lines.append(line)
+        if status != OK:
+            lines.append(Text(f"   → {fix}", style="yellow" if status == WARN else "bold yellow"))
+    console.print(Panel(Group(*lines), title="checks", title_align="left", border_style="grey50"))
+
+
+def cmd_home(_args) -> int:
+    console.print(banner())
+    results = checks()
+    show_checks(results)
+    console.print(Panel(Text(next_step(results), style="bold green"), title="next", title_align="left", border_style="green"))
+    console.print(Text("All commands: terminator --help", style="grey50"))
+    return 0
+
+
+def cmd_doctor(_args) -> int:
+    console.print(banner("doctor"))
+    results = checks()
+    show_checks(results)
+    console.print(Panel(Text(next_step(results), style="bold green"), title="next", title_align="left", border_style="green"))
+    return 1 if any(r[0] == FAIL for r in results) else 0
+
+
+def open_agent(prompt: str) -> int:
+    if not shutil.which(CLI):
+        console.print(f"[red]{CLI} not found.[/] Install {LABEL} and run `{CLI}` once to sign in.")
+        return 1
+    console.print(Text(f"Opening {LABEL} with:\n  {prompt}\n", style="grey70"))
+    return sh([CLI, prompt] if RUNTIME == "claude" else [CLI, "-i", prompt])
+
+
+def cmd_setup(args) -> int:
+    console.print(banner(f"setup: {LABEL} wires your eval, dataset and judges into the adapter"))
+    where = f"Our eval is in {args.eval or '<find it>'}, the dataset is {args.dataset or '<find it>'}."
+    return open_agent("Follow .optimizer/procedures/setup-adapt-existing-eval.md for this repository. " + where +
+                       " Stop after step 1 and show me the discovery and the field mapping before writing code.")
+
+
+def cmd_architecture(args) -> int:
+    console.print(banner(f"architecture: {LABEL} writes .optimizer/architecture.md"))
+    return open_agent("Follow .optimizer/procedures/setup-architecture.md." + (f" The docs are in {args.docs}." if args.docs else ""))
+
+
+def cmd_smoke(_args) -> int:
+    console.print(banner(f"smoke test of your {LABEL} (about 6 short sessions)"))
+    results = agent_loop.smoke()
+    show_checks(results)
+    return 1 if any(r[0] == FAIL for r in results) else 0
+
+
+def cmd_pilot(args) -> int:
+    console.print(banner("pilot: 2-3 cases, one round, in a throwaway clone"))
+    setup = [PY, str(OPT / "scripts" / "pilot.py"), "setup", *(["--ids", args.ids] if args.ids else []), *(["--force"] if args.force else [])]
+    p = subprocess.run(setup, cwd=ROOT, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    if p.returncode != 0 or not p.stdout.strip():
+        console.print("[red]Pilot setup failed[/] (see above).")
+        return 1
+    dest = Path(p.stdout.strip().splitlines()[-1])
+    console.print(Text("\n=== 1/3 baseline (2 runs per case) ===", style="bold cyan"))
+    if subprocess.run([PY, str(dest / ".optimizer" / "scripts" / "baseline.py")], cwd=dest).returncode != 0:
+        console.print("[red]Baseline failed:[/] fix the adapter, then rerun: terminator pilot --force")
+        return 1
+    train = (read_yaml(dest / ".optimizer" / "ledger" / "state.yaml") or {}).get("split_sizes", {}).get("train", 0)
+    if not train:
+        console.print("No pilot case failed in both baseline runs, so there is nothing to improve. "
+                      "Rerun with cases that fail today: terminator pilot --force --ids <fail1>,<fail2>,<pass1>")
+    else:
+        console.print(Text(f"\n=== 2/3 one round with {LABEL} (you review the proposals) ===", style="bold cyan"))
+        loop = [PY, str(dest / ".optimizer" / "scripts" / "cli.py"), "run", *(["--auto"] if args.auto else [])]
+        if subprocess.run(loop, cwd=dest).returncode != 0:
+            console.print("The round stopped with an error: the checks below show where.")
+    console.print(Text("\n=== 3/3 checks ===", style="bold cyan"))
+    subprocess.run([PY, str(dest / ".optimizer" / "scripts" / "pilot.py"), "check"], cwd=dest)
+    console.print(f"\nReport: {dest / '.optimizer' / 'pilot_report.md'}\nWhen done, delete {dest} and {dest}-private")
+    return 0
+
+
+def cmd_baseline(args) -> int:
+    console.print(banner("baseline: 2 runs per case, labels, splits, frozen test set"))
+    _, dirty = quiet(["git", "status", "--porcelain", "--untracked-files=no"])
+    if dirty and not args.force:
+        console.print("[yellow]Commit first:[/] the baseline is the current commit.  git add -A && git commit -m 'harness'"
+                      "  (or terminator baseline --force)")
+        return 1
+    return sh([PY, str(OPT / "scripts" / "baseline.py"), *(["--force"] if args.force else [])])
+
+
+def cmd_run(args) -> int:
+    if not read_yaml(STATE_FILE):
+        console.print("[yellow]No baseline yet.[/] Run: terminator baseline")
+        return 1
+    console.print(banner("optimization loop · terminator watch in a second terminal shows it live"))
+    return agent_loop.run_loop(auto=args.auto)
+
+
+def cmd_watch(args) -> int:
+    return sh([PY, str(OPT / "scripts" / "watch.py"), "--logo", args.logo, *(["--once"] if args.once else [])])
+
+
+def cmd_status(_args) -> int:
+    console.print(banner("status"))
+    if not read_yaml(STATE_FILE):
+        console.print("No run yet: terminator baseline")
+        return 0
+    ledger = str(OPT / "scripts" / "ledger.py")
+    sh([PY, ledger, "status"])
+    state = read_yaml(STATE_FILE)
+    return sh([PY, ledger, "mode", str(state["current_round"])])
+
+
+def cmd_logs(args) -> int:
+    logs = sorted((LEDGER_DIR / "sessions").glob("*.log"), key=lambda p: p.stat().st_mtime) if (LEDGER_DIR / "sessions").exists() else []
+    if not logs:
+        console.print("No session log yet.")
+        return 0
+    lines = logs[-1].read_text(encoding="utf-8", errors="replace").splitlines()
+    console.print(Panel("\n".join(lines[-args.n:]), title=logs[-1].name, title_align="left", border_style="magenta"))
+    return 0
+
+
+def cmd_final(args) -> int:
+    state = read_yaml(STATE_FILE)
+    if not state:
+        console.print("No run yet.")
+        return 1
+    cid = args.candidate or state["best"]
+    if cid == "c000":
+        console.print("No candidate beat the baseline: nothing to check. Read .optimizer/lessons/.")
+        return 0
+    console.print(banner(f"final check of {cid}: test set + full guard"))
+    return sh([PY, str(OPT / "scripts" / "final_eval.py"), "--candidate", cid])
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="terminator", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="cmd")
+    sub.add_parser("doctor", help="check everything, with fixes")
+    p = sub.add_parser("setup", help="the agent CLI wires your eval, dataset and judges")
+    p.add_argument("--eval", help="where your eval code is"); p.add_argument("--dataset", help="where your dataset is")
+    p = sub.add_parser("architecture", help="the agent CLI writes the architecture document"); p.add_argument("--docs")
+    sub.add_parser("smoke", help="check your agent CLI")
+    p = sub.add_parser("pilot", help="2-3 cases, one round, throwaway clone")
+    p.add_argument("--ids"); p.add_argument("--force", action="store_true"); p.add_argument("--auto", action="store_true")
+    p = sub.add_parser("baseline", help="labels, splits, frozen test set"); p.add_argument("--force", action="store_true")
+    p = sub.add_parser("run", help="the optimization loop"); p.add_argument("--auto", action="store_true")
+    p = sub.add_parser("watch", help="live view"); p.add_argument("--logo", choices=sorted(LOGOS), default="skull")
+    p.add_argument("--once", action="store_true")
+    sub.add_parser("status", help="candidates and decisions")
+    p = sub.add_parser("logs", help="newest session log"); p.add_argument("-n", type=int, default=40)
+    p = sub.add_parser("final", help="final test + guard check"); p.add_argument("--candidate")
+    args = parser.parse_args()
+    commands = {None: cmd_home, "doctor": cmd_doctor, "setup": cmd_setup, "architecture": cmd_architecture,
+                "smoke": cmd_smoke, "pilot": cmd_pilot, "baseline": cmd_baseline, "run": cmd_run, "watch": cmd_watch,
+                "status": cmd_status, "logs": cmd_logs, "final": cmd_final}
+    try:
+        return commands[args.cmd](args)
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

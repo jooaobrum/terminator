@@ -1,6 +1,6 @@
 # Productize terminator: one CLI for Windows and Ubuntu, Claude Code or Copilot
 
-**Approved**: <written when the user approves>
+**Approved**: 2026-12-12 - user: "Ok approve. Use the tlc spec lean"
 **Settled mid-build:** none
 **Review:** <written when the review is sent>
 **Fix pass:** <written when the fix pass is made>
@@ -112,6 +112,7 @@ flowchart LR
 | shared code | `RUNTIME` (`grep -rn RUNTIME legacy/claude-code/.optimizer/scripts`): `agent_loop.py:24,50,67,75,109,214,219,225,266`, `cli.py:40,44,87,103,112,231`, `watch.py:36` - each moves into `terminator.adapters` (criterion 18) |
 | shared code | `common.private_dir(cfg)` reads `paths.private_dir: "../optimizer-private"` from the committed config. It changes to read `OPTIMIZER_PRIVATE_DIR`, which `terminator` sets from door 3, falling back to the config only when unset. Callers (`grep -rn "private_dir(" scripts`): `baseline.py`, `cli.py`, `common.py` (×3), `compare.py`, `eval.py` (×2), `final_eval.py`, `ledger.py` (×3), `pilot.py`, `watch.py` - each runs under `terminator`, which always sets it (criterion 8) |
 | shared code | `ledger.py:446` names candidate branches `opt/<cid>`; screen 12 and the issue's step 11 say `optimizer/<cid>`. New candidates get `optimizer/<cid>`; a ledger entry keeps the branch it recorded, so an in-flight `opt/c007` still resolves |
+| shared code | the harness files a repo gets now live in `src/terminator/payload/` (`common/optimizer/` → `.optimizer/`, `claude/claude/` → `.claude/`, `copilot/github/` → `.github/`, `dot-gitignore` → `.gitignore`), copied from `legacy/`; the Claude agents carry the same `STRONG_MODEL_ID` / `CHEAP_MODEL_ID` placeholders as Copilot's, filled at `init` (AD-005). `legacy/` stays a frozen snapshot |
 | shared code | the legacy `cli.py` commands (`home`, `doctor`, `setup`, `architecture`, `smoke`, `pilot`, `baseline`, `run`, `watch`, `status`, `logs`, `final`) move into `terminator.cli`; `architecture` is kept. The launchers `terminator`, `terminator.ps1` and `terminator.cmd` are dropped (Q5) |
 | shared code | `agent_loop.prepare_env` already writes a `python` shim into `.optimizer/.bin/` and puts it on the session PATH, so agents, procedures and the hook call `python .optimizer/scripts/...` with the tool's own interpreter. Kept as is |
 
@@ -153,7 +154,7 @@ This is a command-line tool, so the surface is commands and exit codes, not HTTP
 codes are door 7, and `status --json` is door 4. The template's HTTP status table does not apply,
 so the commands are listed here:
 
-- `terminator init` - in: `--yes`, `--cli claude|copilot`, `--model`, `--run-cmd`, `--cases`, `--env-setup`, `--adopt`, `--force`, `--json` - out: the files written and the lock, then a summary - exit `0`; `2` usage or conflict; `3` prerequisite missing, including running outside a git repo
+- `terminator init` - in: `--yes`, `--cli claude|copilot`, `--strong-model`, `--cheap-model` (the two models screen 02 asks for; `--model` split in two), `--run-cmd` (S3), `--cases`, `--env-setup` (S4), `--adopt`, `--force`, `--relink <id>` - out: the files written and the lock, then a summary - exit `0`; `2` usage or conflict; `3` prerequisite missing, including running outside a git repo
 - `terminator remove` - in: `--yes`, `--purge-private` - out: the files deleted, and the list kept because they were edited - exit `0`; `2` no lock; `3` not a git repo
 - `terminator update` - out: the new tool version (on Windows: `update started, finishing after exit - see <log>`) - exit `0`; `5` a run holds the run lock; `6` installer not recognised (it prints the command to run)
 - `terminator upgrade` - in: `--yes`, `--json` - out: the files refreshed, and the list kept because they were edited - exit `0`; `2` no lock
