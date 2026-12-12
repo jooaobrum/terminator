@@ -49,4 +49,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Tests
-        run: uv run --python ${{ matrix.python }} --extra dev pytest
+        run: uv run --python ${{ matrix.python }} --extra dev pytest -k "not test_pilot_passes_every_check"
+
+  pilot:
+    # Criterion 26: the pilot with the stand-in CLIs passes every check, per OS and per CLI, on every push.
+    name: pilot ${{ matrix.cli }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        cli: [claude, copilot]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Pilot in "my agent ação" with the ${{ matrix.cli }} stand-in
+        env:
+          PYTHONUTF8: "1"
+        run: uv run --python 3.12 --extra dev pytest "tests/test_pilot.py::test_pilot_passes_every_check[${{ matrix.cli }}]"

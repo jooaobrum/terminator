@@ -1,0 +1,4 @@
+{"id": "q1", "question": "What is 12 plus 30?", "expected_facts": ["42"], "origin": "regression"}
+{"id": "q2", "question": "What is 5 added to 7?", "expected_facts": ["12"], "origin": "capability", "feedback_note": "does not understand 'added to'"}
+{"id": "q3", "question": "What is 9 added to 1?", "expected_facts": ["10"], "origin": "capability"}
+{"id": "q4", "question": "What is 6 times 7?", "expected_facts": ["42"], "origin": "regression"}

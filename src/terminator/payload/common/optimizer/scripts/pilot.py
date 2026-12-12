@@ -15,11 +15,14 @@ check  reads what the pilot produced and writes .optimizer/pilot_report.md with 
 """
 import argparse
 import math
+import os
+import stat
 import random
 import shutil
 import subprocess
 import sys
 
+from runtimes import RT
 from common import CANDIDATES_DIR, LEDGER_DIR, OPT, RESULTS_DIR, ROOT, STATE_FILE, load_config, private_dir, read_jsonl, read_yaml, write_yaml
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -32,15 +35,22 @@ sub.add_parser("check")
 args = parser.parse_args()
 
 
+def pilot_dirs(cfg: dict) -> tuple:
+    """The throwaway clone and its own private folder, both inside this repo's private folder (outside the repo)."""
+    base = private_dir(cfg) / "pilot"
+    return base / ROOT.name, base / "private"
+
+
 if args.cmd == "setup":
     cfg = load_config()
-    dest = ROOT.parent / f"{ROOT.name}-optimizer-pilot"
-    dest_private = ROOT.parent / f"{dest.name}-private"
+    dest, dest_private = pilot_dirs(cfg)
     if dest.exists() or dest_private.exists():
         if not args.force:
             sys.exit(f"{dest} already exists. Rerun with --force to replace it.")
-        shutil.rmtree(dest, ignore_errors=True)
-        shutil.rmtree(dest_private, ignore_errors=True)
+        for old in (dest, dest_private):
+            if old.exists():
+                shutil.rmtree(old, onerror=lambda f, p, e: (os.chmod(p, stat.S_IWRITE), f(p)))
+    dest.parent.mkdir(parents=True, exist_ok=True)
 
     # Cases: given ids, or 2/3 capability (likely failing) + 1/3 regression.
     sys.path.insert(0, str(OPT))
@@ -58,15 +68,16 @@ if args.cmd == "setup":
 
     subprocess.run(["git", "clone", "--quiet", str(ROOT), str(dest)], check=True)
     # Copy the harness as it is in your working tree (setup may not be committed yet).
-    runtime = shutil.ignore_patterns("worktrees", "results", "ledger", "diagnoses", "mlflow.db", "mlruns", "__pycache__", "pilot_report.md")
+    runtime = shutil.ignore_patterns("worktrees", "results", "ledger", "diagnoses", "mlflow.db", "mlruns", "__pycache__",
+                                     "pilot_report.md", ".bin", "goal_tree.json", "research")
     shutil.copytree(OPT, dest / ".optimizer", ignore=runtime, dirs_exist_ok=True)
-    for extra in (".github/agents", ".github/hooks", ".claude/agents"):  # Copilot or Claude Code version
-        if (ROOT / extra).exists():
-            shutil.copytree(ROOT / extra, dest / extra, dirs_exist_ok=True)
-    for launcher in ("terminator", "terminator.ps1", "terminator.cmd", ".claude/settings.json"):
-        if (ROOT / launcher).exists():
-            (dest / launcher).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(ROOT / launcher, dest / launcher)
+    for extra in (RT.agents_dir, RT.hook_path, ".gitignore"):
+        src = ROOT / extra
+        if src.is_dir():
+            shutil.copytree(src, dest / extra, dirs_exist_ok=True)
+        elif src.exists():
+            (dest / extra).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest / extra)
 
     pcfg = read_yaml(dest / ".optimizer" / "config.yaml")
     pcfg["paths"]["private_dir"] = f"../{dest_private.name}"
@@ -81,7 +92,8 @@ if args.cmd == "setup":
     subprocess.run(["git", *git_id, "commit", "--quiet", "--allow-empty", "-m", "pilot harness snapshot"], cwd=dest, check=True)
     print(f"Pilot cases: {', '.join(ids)}", file=sys.stderr)
     print(f"Pilot clone: {dest}", file=sys.stderr)
-    print(dest)  # last line: the path, read by run_pilot.sh
+    print(dest)  # last lines: the clone and its private folder, read by `terminator pilot`
+    print(dest_private)
 
 
 elif args.cmd == "check":
@@ -138,7 +150,7 @@ elif args.cmd == "check":
         add(tree.returncode == 0, "goal tree written and valid", (tree.stdout or tree.stderr).strip().splitlines()[0][:100] if (tree.stdout or tree.stderr) else "")
         scored = sorted(p.parent.name for p in RESULTS_DIR.glob("*/trajectory.jsonl"))
         add(bool(scored), "trajectory scores recorded", ", ".join(scored) or "none: check the trajectory-scorer calls", warn=True)
-    agent_files = sorted((ROOT / ".github" / "agents").glob("*.md")) + sorted((ROOT / ".claude" / "agents").glob("*.md"))
+    agent_files = sorted((ROOT / RT.agents_dir).glob("*.md"))
     placeholders = [a.name for a in agent_files if "_MODEL_ID" in a.read_text(encoding="utf-8")]
     add(not placeholders, "models set in the agent files (no STRONG_MODEL_ID / CHEAP_MODEL_ID left)", ", ".join(placeholders))
     add((LEDGER_DIR / "stops.log").exists(), "stop hook wrote stops.log", "hook not firing: early stops are still visible in state.yaml steps", warn=True)
@@ -198,6 +210,23 @@ elif args.cmd == "check":
             "; ".join(f"{c['id']}: {c.get('human_note_response')}" for c in noted))
     lessons = (OPT / "lessons" / "lessons.md").read_text(encoding="utf-8")
     add("## L" in lessons, "lessons extracted", "", warn=True)
+
+    # Criterion 34: no val, guard or test case and no traces.db anywhere in the repo, ignored files included.
+    held_out = [c["question"] for split in ("val", "guard", "test") for c in read_jsonl(private_dir(cfg) / f"{split}.jsonl")]
+    listed = subprocess.run(["git", "status", "--porcelain", "--ignored", "--untracked-files=all"], cwd=ROOT,
+                            capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.splitlines()
+    tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8").stdout.splitlines()
+    found = []
+    source = cfg["data"]["cases_file"]  # your own dataset: in the repo by design (the frozen splits are not)
+    for name in sorted(({l[3:].strip('"') for l in listed} | set(tracked)) - {source}):
+        path = ROOT / name
+        if path.name == "traces.db" or path.name in ("val.jsonl", "guard.jsonl", "test.jsonl") and "results" not in path.parts:
+            found.append(name)
+        elif path.is_file() and path.stat().st_size < 5_000_000 and held_out:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            if any(q in text for q in held_out):
+                found.append(name)
+    add(not found, "no val, guard or test data and no traces.db in the repo (git status --ignored)", ", ".join(found[:5]))
 
     verify = subprocess.run([sys.executable, str(OPT / "scripts" / "ledger.py"), "verify"], capture_output=True, text=True, encoding="utf-8", errors="replace")
     add(verify.returncode == 0, "protected files untouched", verify.stdout.strip())

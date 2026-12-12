@@ -42,6 +42,8 @@ def follow(lines, log_path, usage_path, result_lines: int = 12) -> None:
         try:
             event = json.loads(raw)
         except json.JSONDecodeError:
+            event = None
+        if not isinstance(event, dict):  # plain text, or a bare number / list a command printed on stderr
             if raw.strip():
                 emit(raw)
             continue

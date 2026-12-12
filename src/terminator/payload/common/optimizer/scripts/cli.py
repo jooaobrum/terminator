@@ -249,27 +249,37 @@ def cmd_pilot(args) -> int:
     console.print(banner("pilot: 2-3 cases, one round, in a throwaway clone"))
     setup = [PY, str(OPT / "scripts" / "pilot.py"), "setup", *(["--ids", args.ids] if args.ids else []), *(["--force"] if args.force else [])]
     p = subprocess.run(setup, cwd=ROOT, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
-    if p.returncode != 0 or not p.stdout.strip():
+    lines = p.stdout.strip().splitlines()
+    if p.returncode != 0 or len(lines) < 2:
         console.print("[red]Pilot setup failed[/] (see above).")
         return 1
-    dest = Path(p.stdout.strip().splitlines()[-1])
+    dest, dest_private = Path(lines[-2]), Path(lines[-1])
+    env = {**os.environ, "OPTIMIZER_PRIVATE_DIR": str(dest_private)}  # the clone's own private folder, never ours
+
+    def in_clone(script: str, *extra: str) -> int:
+        return subprocess.run([PY, str(dest / ".optimizer" / "scripts" / script), *extra], cwd=dest, env=env).returncode
+
     console.print(Text("\n=== 1/3 baseline (2 runs per case) ===", style="bold cyan"))
-    if subprocess.run([PY, str(dest / ".optimizer" / "scripts" / "baseline.py")], cwd=dest).returncode != 0:
+    if in_clone("baseline.py") != 0:
         console.print("[red]Baseline failed:[/] fix the adapter, then rerun: terminator pilot --force")
         return 1
     train = (read_yaml(dest / ".optimizer" / "ledger" / "state.yaml") or {}).get("split_sizes", {}).get("train", 0)
+    code = 0
     if not train:
         console.print("No pilot case failed in both baseline runs, so there is nothing to improve. "
                       "Rerun with cases that fail today: terminator pilot --force --ids <fail1>,<fail2>,<pass1>")
     else:
         console.print(Text(f"\n=== 2/3 one round with {LABEL} (you review the proposals) ===", style="bold cyan"))
-        loop = [PY, str(dest / ".optimizer" / "scripts" / "cli.py"), "run", *(["--auto"] if args.auto else [])]
-        if subprocess.run(loop, cwd=dest).returncode != 0:
+        code = in_clone("cli.py", "run", *(["--auto"] if args.auto else []))
+        if code == 130:
+            return code
+        if code != 0:
             console.print("The round stopped with an error: the checks below show where.")
     console.print(Text("\n=== 3/3 checks ===", style="bold cyan"))
-    subprocess.run([PY, str(dest / ".optimizer" / "scripts" / "pilot.py"), "check"], cwd=dest)
-    console.print(f"\nReport: {dest / '.optimizer' / 'pilot_report.md'}\nWhen done, delete {dest} and {dest}-private")
-    return 0
+    checked = in_clone("pilot.py", "check")
+    console.print(f"\nReport: {dest / '.optimizer' / 'pilot_report.md'}\nThe clone is in your private folder; "
+                  "terminator pilot --force replaces it.")
+    return checked if checked else code
 
 
 def cmd_baseline(args) -> int:
