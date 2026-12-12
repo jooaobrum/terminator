@@ -60,7 +60,7 @@ cfg = load_config()
 def load_state() -> dict:
     state = read_yaml(STATE_FILE)
     if not state:
-        sys.exit("No ledger state. Run .optimizer/scripts/baseline.py first.")
+        sys.exit("No ledger state. Run terminator baseline first.")
     return state
 
 

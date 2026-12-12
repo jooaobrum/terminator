@@ -273,9 +273,11 @@ def log_mlflow(cfg: dict, run_name: str, params: dict, rows: list, artifact_rows
     try:
         import logging
 
-        for name in ("mlflow", "alembic"):  # their INFO lines (store creation, hints) are not part of any screen
-            logging.getLogger(name).setLevel(logging.WARNING)
+        os.environ.setdefault("MLFLOW_LOGGING_LEVEL", "WARNING")  # read when mlflow configures its loggers
         import mlflow
+
+        for name in ("mlflow", "alembic"):  # their INFO lines (store creation, hints) are not part of any screen;
+            logging.getLogger(name).setLevel(logging.WARNING)  # after the import, which sets its own level
 
         mlflow.set_tracking_uri(cfg["paths"]["mlflow_tracking_uri"])
         mlflow.set_experiment(cfg["paths"]["mlflow_experiment"])

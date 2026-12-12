@@ -120,7 +120,7 @@ your judges (`runtime.python` in `.optimizer/config.yaml`); it needs `pyyaml`, `
 | `terminator rehash` | after you changed a protected file yourself (`config.yaml` included): asks before it makes the current files the new reference | 0, 5 |
 | `terminator upgrade` | this repo's harness files to the installed version; your edits stay (`--json`) | 0, 2, 5 |
 | `terminator update` | installs the newest terminator with the installer you used | 0, 5 a run is going, 6 installer unknown |
-| `terminator remove` | deletes what `init` wrote; your own files stay (`--yes`, `--purge-private`) | 0, 2, 3 |
+| `terminator remove` | deletes what `init` wrote and moves the run history to the private folder; your own files stay (`--yes`, `--purge-private`) | 0, 2, 3 |
 
 Exit codes: `0` ok, `1` failure, `2` usage, not set up, or conflict, `3` prerequisite missing, `4` a protected
 file or the test set changed, `5` another run holds the run lock, `6` update not possible, `130` interrupted.
@@ -171,8 +171,11 @@ terminator remove     # back to how the repo was; asks before deleting the priva
 `upgrade` replaces each harness file still as terminator wrote it. A file you edited stays as it is, and the new
 version is written next to it as `<name>.terminator-new` for you to compare and merge. `remove` deletes the files
 `init` wrote and you did not edit, restores `.gitignore` and the hook file byte for byte when you did not change
-them (otherwise it takes out only terminator's part), and keeps the private folder unless you ask
-(`--purge-private`).
+them (otherwise it takes out only terminator's part), puts back any file `init --force` replaced, and keeps the
+private folder unless you ask (`--purge-private`). What the loop wrote in the repo (ledger, results, diagnoses,
+the MLflow store) moves to `<private folder>/run-history/<time>/`, and the rounds' worktrees are removed through
+git; their `optimizer/c…` branches stay. If you had committed the harness, `git status` then shows its files as
+deleted: commit that to finish.
 
 ## Unattended runs and CI
 

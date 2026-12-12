@@ -194,6 +194,8 @@ if target.exists():
 def _rehash(root: Path, private_dir: Path, result: UpgradeResult, ours: list[str]) -> None:
     """The baseline's protected-file hashes, recomputed by the new scripts in the project's Python. A guarded file
     the upgrade did not write itself and that differs from the baseline is never accepted: NEEDS A FIX stays."""
+    if not (private_dir / "protected.sha256.json").exists():  # no baseline yet: nothing to refresh
+        return
     setting = config_value(root, "runtime", "python") or "python"
     try:
         out = subprocess.run([*python_argv(setting), "-c", REHASH, json.dumps(ours)], cwd=root, env=script_env(private_dir),

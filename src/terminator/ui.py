@@ -200,6 +200,11 @@ def remove_preview(total: int, preview) -> None:
             console.print(Text.assemble((f"{WARN} {label}  ", "yellow"), ", ".join(paths)))
     if preview.stripped:
         console.print(Text(f"  only terminator's part is taken out of: {', '.join(preview.stripped)}", style="grey70"))
+    if preview.run_history:
+        n = sum(1 for p in preview.run_history if not p.endswith("/"))
+        console.print(Text(f"moves the run history ({plural(n, 'file')}: ledger, results, ...) to the private folder"
+                           + ("; removes the rounds' worktrees (their branches stay)"
+                              if ".optimizer/worktrees/" in preview.run_history else ""), style="grey70"))
     console.print(Text("keeps: your edits listed above, your agent code, your git history", style="grey70"))
 
 
@@ -263,6 +268,9 @@ def remove_done(result) -> None:
         console.print(Text.assemble(("private folder kept: ", "grey70"), (show_path(result.private), "cyan")), soft_wrap=True)
     elif result.private_deleted:
         console.print(Text.assemble(("private folder deleted: ", "grey70"), (show_path(result.private), "cyan")), soft_wrap=True)
+    if result.history_dir is not None and not result.private_deleted:
+        console.print(Text.assemble(("run history moved to: ", "grey70"), (show_path(result.history_dir), "cyan")),
+                      soft_wrap=True)
     console.print(Text.assemble((f"{OK} ", "green"), ("removed · git status shows only your own changes", "bold")))
     console.print(Text.assemble(("next: ", "grey70"), ("nothing needed", "bold")))
 

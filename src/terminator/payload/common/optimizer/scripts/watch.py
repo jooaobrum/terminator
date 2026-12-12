@@ -276,7 +276,7 @@ def render(width: int = WIDTH):
     cfg = load_config()
     state = read_yaml(STATE_FILE)
     if not state:
-        return panel("No run yet: start with baseline.py, then run_optimizer.", title="agent optimizer")
+        return panel("No run yet: start with terminator baseline, then terminator run.", title="agent optimizer")
     cands = all_candidates()
     max_rounds = cfg["loop"]["max_rounds"]
     r, rnd, phase = shown_round(state, max_rounds)

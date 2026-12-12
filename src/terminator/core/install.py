@@ -57,6 +57,16 @@ class RemoveResult:
     kept_yours: list[str] = field(default_factory=list)
     private: Optional[Path] = None
     private_deleted: bool = False
+    run_history: list[str] = field(default_factory=list)  # what the loop wrote in the repo: moved, never lost
+    history_dir: Optional[Path] = None
+
+
+# What the loop writes inside the repo, beside the files init wrote. `remove` moves it to the private folder
+# (run-history/<time>/), so git status is clean and no run is lost; a file listed as kept stays where it is.
+RUN_OUTPUTS = (".optimizer/worktrees", ".optimizer/results", ".optimizer/mlflow.db", ".optimizer/mlruns",
+               ".optimizer/ledger", ".optimizer/data/train.jsonl", ".optimizer/data/flaky_ids.json",
+               ".optimizer/goal_tree.json", ".optimizer/research", ".optimizer/diagnoses",
+               ".optimizer/pilot_report.md", ".optimizer/lessons", ".optimizer/architecture.md")
 
 
 # --- .gitignore block ---------------------------------------------------------------------------------
@@ -279,8 +289,16 @@ def remove(root: Path, purge_private: bool, dry_run: bool = False) -> RemoveResu
             else:
                 _unmerge(fs, root, private, e, current == e.sha256, result)
 
+    kept = set(result.kept_edited) | set(result.kept_yours) | {e.path for e in lock.files}  # init's own: above
+    outputs = sorted(p.relative_to(root).as_posix() for top in RUN_OUTPUTS if top != ".optimizer/worktrees"
+                     for p in ([root / top] if (root / top).is_file() else (root / top).rglob("*"))
+                     if p.is_file() and "__pycache__" not in p.parts)
+    result.run_history = [p for p in outputs if p not in kept]
+    if (root / ".optimizer/worktrees").is_dir() and any((root / ".optimizer/worktrees").iterdir()):
+        result.run_history.append(".optimizer/worktrees/")
     if dry_run:
         return result
+    _move_run_history(fs, root, private, purge_private, result)
     for path in (REPO_ID_PATH, LOCK_PATH):
         target = root / path
         fs.delete(target)
@@ -290,6 +308,42 @@ def remove(root: Path, purge_private: bool, dry_run: bool = False) -> RemoveResu
         Fs(private.path).delete(private.path)
         result.private_deleted = True
     return result
+
+
+def _move_run_history(fs: Fs, root: Path, private: Private, purge: bool, result: RemoveResult) -> None:
+    """The rounds' worktrees go through git (their branches stay); the rest moves to the private folder."""
+    import shutil
+    import subprocess
+    from datetime import datetime, timezone
+
+    worktrees = root / ".optimizer/worktrees"
+    if worktrees.is_dir():
+        listed = subprocess.run(["git", "worktree", "list", "--porcelain"], cwd=root, capture_output=True,
+                                text=True, encoding="utf-8", errors="replace").stdout
+        for line in listed.splitlines():
+            path = Path(line[len("worktree "):]) if line.startswith("worktree ") else None
+            if path is not None and worktrees.resolve() in path.resolve().parents:
+                subprocess.run(["git", "worktree", "remove", "--force", "--force", str(path)], cwd=root,
+                               capture_output=True)
+        subprocess.run(["git", "worktree", "prune"], cwd=root, capture_output=True)
+        if worktrees.exists():
+            fs.delete(worktrees)
+    files = [p for p in result.run_history if not p.endswith("/")]
+    if not files:
+        return
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    result.history_dir = private.path / "run-history" / stamp
+    for rel in files:
+        source = root / rel
+        if purge:
+            fs.delete(source)
+        else:
+            target = result.history_dir / rel
+            fs._check(source)
+            fs._check(target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(source), str(target))
+        fs.prune_empty_dirs(source, root)
 
 
 def _unmerge(fs: Fs, root: Path, private: Private, e: Entry, unchanged: bool,

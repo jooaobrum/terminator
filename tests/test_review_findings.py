@@ -190,3 +190,37 @@ def test_rehash_accepts_a_config_change_after_the_baseline(repo, standins, run):
     verify = pinned(repo, "import subprocess; raise SystemExit(subprocess.call([sys.executable, "
                           "'.optimizer/scripts/ledger.py', 'verify']))")
     assert verify.returncode == 0, verify.stdout + verify.stderr
+
+
+def test_remove_after_a_run_moves_the_run_history_and_leaves_git_status_clean(repo, standins, run):  # real capture
+    init(run)
+    opt = repo / ".optimizer"
+    for rel, text in ((".optimizer/ledger/state.yaml", "current_round: 1\n"), (".optimizer/results/c000/val.jsonl", "{}\n"),
+                      (".optimizer/mlflow.db", "db"), (".optimizer/data/train.jsonl", "{}\n"),
+                      (".optimizer/diagnoses/round_1/c001.md", "why\n")):
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text, encoding="utf-8")
+    git(repo, "worktree", "add", "-q", "--detach", str(opt / "worktrees" / "c000"), "HEAD")
+    code, out = run("remove", "--yes")
+    assert code == 0, out
+    assert "moves the run history (5 files" in out and "run history moved to" in out
+    assert porcelain(repo) == []
+    assert len(git(repo, "worktree", "list").splitlines()) == 1  # the round's worktree is gone from git too
+    history = next((require_private_after(repo) / "run-history").iterdir())
+    assert (history / ".optimizer/ledger/state.yaml").read_text(encoding="utf-8") == "current_round: 1\n"
+
+
+def require_private_after(repo: Path) -> Path:
+    """The private folder once remove has deleted the repo id: the only one under TERMINATOR_HOME."""
+    return next(p for p in Path(os.environ["TERMINATOR_HOME"]).iterdir() if (p / "origin.json").exists())
+
+
+def test_upgrade_before_any_baseline_reports_no_hash_problem(repo, standins, run):  # Windows CI, real tag
+    init(run)
+    config = repo / ".optimizer/config.yaml"
+    text = config.read_text(encoding="utf-8")
+    lines = [('  python: "no-such-python"' if line.lstrip().startswith("python:") else line) for line in text.splitlines()]
+    config.write_text("\n".join(lines) + "\n", encoding="utf-8")  # a project Python that cannot run the scripts
+    code, out = run("upgrade", "--json")
+    assert code == 0, out
+    assert json.loads(out)["rehash_error"] is None

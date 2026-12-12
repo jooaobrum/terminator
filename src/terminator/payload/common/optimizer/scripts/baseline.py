@@ -144,7 +144,7 @@ if len(train) < 20:
                     "(.optimizer/procedures/generate-synthetic-cases.md).")
 if threshold > len(val):
     warnings.append(f"BLOCKER: the threshold (+{threshold}) is larger than val ({len(val)} cases): no candidate can "
-                    "ever be promoted. Add failing cases (real or reviewed synthetic) and rerun baseline.py --force "
+                    "ever be promoted. Add failing cases (real or reviewed synthetic) and rerun terminator baseline --force "
                     "before the loop.")
 elif len(val) < 8:
     warnings.append(f"WARNING: val has {len(val)} cases; only large gains will be detectable.")
