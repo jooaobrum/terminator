@@ -15,6 +15,8 @@ Write the family as a **generic problem**: "an SQL agent must resolve the scope 
 period, level) and fails when users use synonyms", not "question Q017 about table X".
 **Never put case text, table or column names, customer, product or company names, or any internal
 detail in a search query.** Everything you send to a search engine leaves the company.
+Before you send each query, check it: `python .optimizer/scripts/ledger.py research-query --round R "<query>"`.
+Send it only if that prints `query ok`; on `leak blocked`, rewrite it.
 
 ## 2. Search broadly, then narrow
 Use your web search and fetch tools. Look for how others solve this exact problem family:

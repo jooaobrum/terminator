@@ -11,6 +11,7 @@ from terminator import __version__, ui
 from terminator.adapters import ADAPTERS, get
 from terminator.core import install
 from terminator.core import lock as lockmod
+from terminator.core import runlock
 from terminator.core.errors import OK, PREREQUISITE, USAGE, TerminatorError
 from terminator.core.project import (INSTALL_FIX, check_python, config_value, detect_cases, detect_run_command,
                                      private_data_in_repo, run_script)
@@ -160,6 +161,40 @@ def cmd_doctor(_args) -> int:
     return PREREQUISITE
 
 
+LOCKED = {"run", "baseline", "pilot"}  # these write the ledger and the worktrees: one at a time (criterion 27)
+
+
+def _forwarded(args) -> list[str]:
+    """The pinned script's own flags, as the user typed them."""
+    out = [args.cmd]
+    for flag, value in vars(args).items():
+        if flag in ("cmd", "func") or value in (None, False):
+            continue
+        dash = "-" if len(flag) == 1 else "--"
+        out += [f"{dash}{flag.replace('_', '-')}"] + ([] if value is True else [str(value)])
+    return out
+
+
+def cmd_loop(args) -> int:
+    """setup, architecture, smoke, pilot, baseline, run, watch, status, logs, final: the repo's pinned scripts run
+    them in the project's Python, with the private folder from door 3 (AD-006)."""
+    root = require_root(Path.cwd())
+    lockmod.require(root)
+    private = require_private(root)
+    setting = config_value(root, "runtime", "python") or "python"
+    check = check_python(root, setting)
+    if not check.found:
+        raise TerminatorError(f"your project's Python ({setting!r}) does not start", PREREQUISITE,
+                              fix="set runtime.python in .optimizer/config.yaml (e.g. .venv/bin/python or uv run python)")
+    if check.missing:
+        raise TerminatorError(f"{check.executable} is missing {', '.join(check.missing)}", PREREQUISITE,
+                              fix=INSTALL_FIX)
+    if args.cmd not in LOCKED:
+        return run_script(root, private.path, _forwarded(args))
+    with runlock.hold(private.path, args.cmd):
+        return run_script(root, private.path, _forwarded(args))
+
+
 def cmd_remove(args) -> int:
     root = require_root(Path.cwd())
     preview = install.remove(root, purge_private=False, dry_run=True)
@@ -202,6 +237,36 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_init)
 
     sub.add_parser("doctor", help="check everything, with the fix for each problem").set_defaults(func=cmd_doctor)
+
+    p = sub.add_parser("setup", help="the agent CLI wires your eval, dataset and judges")
+    p.add_argument("--eval", help="where your eval code is")
+    p.add_argument("--dataset", help="where your dataset is")
+    p.set_defaults(func=cmd_loop)
+    p = sub.add_parser("architecture", help="the agent CLI writes the architecture document")
+    p.add_argument("--docs", help="where your design docs are")
+    p.set_defaults(func=cmd_loop)
+    sub.add_parser("smoke", help="check your agent CLI in a throwaway folder").set_defaults(func=cmd_loop)
+    p = sub.add_parser("pilot", help="2-3 cases, one round, in a throwaway clone")
+    p.add_argument("--ids", help="case ids: best two that fail today and one that passes")
+    p.add_argument("--force", action="store_true", help="replace the previous pilot clone")
+    p.add_argument("--auto", action="store_true", help="approve every proposal without asking")
+    p.set_defaults(func=cmd_loop)
+    p = sub.add_parser("baseline", help="2 runs per case, labels, splits, frozen test set")
+    p.add_argument("--force", action="store_true", help="baseline with uncommitted changes")
+    p.set_defaults(func=cmd_loop)
+    p = sub.add_parser("run", help="the optimization loop (resumes from the ledger)")
+    p.add_argument("--auto", action="store_true", help="approve every proposal without asking")
+    p.set_defaults(func=cmd_loop)
+    p = sub.add_parser("watch", help="live view of the run")
+    p.add_argument("--once", action="store_true", help="draw once and exit")
+    p.set_defaults(func=cmd_loop)
+    sub.add_parser("status", help="candidates and decisions").set_defaults(func=cmd_loop)
+    p = sub.add_parser("logs", help="the newest session log")
+    p.add_argument("-n", type=int, help="lines to show (default 40)")
+    p.set_defaults(func=cmd_loop)
+    p = sub.add_parser("final", help="final test and full guard check of the best candidate")
+    p.add_argument("--candidate", help="another candidate than the best")
+    p.set_defaults(func=cmd_loop)
 
     p = sub.add_parser("remove", help="delete what init wrote; your own files stay")
     p.add_argument("--yes", action="store_true", help="no prompts; keeps the private folder")

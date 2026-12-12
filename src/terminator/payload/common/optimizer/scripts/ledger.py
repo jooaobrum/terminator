@@ -16,6 +16,7 @@ Commands used by the optimizer (inside a coding-agent session: Copilot CLI or Cl
     mode <round>                              normal | consolidate | research, with the reason
     status [--round R]                        table of candidates
     hints                                     your ideas (hints.md) and what happened to each one
+    research-query --round R "<query>"        check a research query for case text before you send it
 
 Commands used by run_optimizer.sh / you:
     next                                      prints "<round> <phase>" (propose|review|build|stop)
@@ -23,10 +24,11 @@ Commands used by run_optimizer.sh / you:
     round-check <round> <phase>               exit 0 if the phase finished
     relaunch <round> <phase>                  count a relaunch
     verify                                    protected files unchanged since baseline
+    guard <round>                             reject the round's candidates if a guarded file changed (exit 4)
     rehash                                    accept your own edits to protected files (interactive)
     config <dotted.key>                       print a config value
     stop-event                                called by the agentStop hook
-    deny-rules --format copilot|claude        deny rules for the agent sessions, one per line
+    deny-rules [--format <cli>]               deny rules for the agent sessions, one per line
     best                                      print the current best candidate id
 """
 import argparse
@@ -37,8 +39,8 @@ import subprocess
 import sys
 
 from common import (
-    CANDIDATES_DIR, LEDGER_DIR, OPT, RESULTS_DIR, ROOT, STATE_FILE, WORKTREES_DIR, git, load_config, now, private_dir,
-    read_jsonl, read_yaml, sha256_protected, write_yaml,
+    CANDIDATES_DIR, LEDGER_DIR, OPT, RESULTS_DIR, ROOT, STATE_FILE, TEST_SET_CHANGED, WORKTREES_DIR, git, guarded_changes, guarded_paths,
+    load_config, now, private_dir, read_jsonl, read_yaml, sha256_protected, write_yaml,
 )
 
 LEVERS = {
@@ -288,7 +290,9 @@ sub.add_parser("verify")
 sub.add_parser("rehash")
 p = sub.add_parser("config"); p.add_argument("key")
 p = sub.add_parser("stop-event"); p.add_argument("--loop-only", action="store_true", help="log only sessions started by the loop")
-p = sub.add_parser("deny-rules"); p.add_argument("--format", choices=["copilot", "claude"], required=True)
+p = sub.add_parser("research-query"); p.add_argument("--round", type=int, required=True); p.add_argument("query")
+p = sub.add_parser("guard"); p.add_argument("round", type=int)
+p = sub.add_parser("deny-rules"); p.add_argument("--format", help="a CLI name (default: this repo's runtime.cli)")
 sub.add_parser("best")
 sub.add_parser("hints")
 args = parser.parse_args()
@@ -440,10 +444,11 @@ elif args.cmd == "worktree":
     if cand["status"] != "approved":
         sys.exit(f"{args.cid} is '{cand['status']}': only approved candidates get a worktree.")
     path = WORKTREES_DIR / args.cid
+    branch = cand.get("branch") or f"optimizer/{args.cid}"  # a recorded branch (an older opt/<cid>) is kept
     if not path.exists():
-        git("worktree", "add", "-b", f"opt/{args.cid}", str(path), cand["parent_commit"])
+        git("worktree", "add", "-b", branch, str(path), cand["parent_commit"])
     (LEDGER_DIR / "builds").mkdir(parents=True, exist_ok=True)
-    cand.update(worktree=str(path.relative_to(ROOT)).replace("\\", "/"), branch=f"opt/{args.cid}")
+    cand.update(worktree=str(path.relative_to(ROOT)).replace("\\", "/"), branch=branch)
     save_candidate(cand)
     print(f"{args.cid}: worktree at {cand['worktree']} (branch {cand['branch']}). Edit and commit there.")
 
@@ -471,7 +476,7 @@ elif args.cmd == "built":
     if commit == cand["parent_commit"]:
         sys.exit(f"{args.cid}: no commit on top of the parent.")
     changed = git("diff", "--name-only", cand["parent_commit"], commit, cwd=wt).splitlines()
-    protected = [f for f in changed if under(f, cfg["protected_paths"])]
+    protected = [f for f in changed if under(f, guarded_paths(cfg))]
     outside = [f for f in changed if not under(f, cfg["target"]["editable_paths"] + [".optimizer/architecture.md"])]
     from codecheck import check_implementation, complexity_added, find_leaks
     code_problems = check_implementation(wt, cand["parent_commit"], commit, cand.get("change_type", ""), changed)
@@ -486,8 +491,8 @@ elif args.cmd == "built":
     if protected or outside or code_problems:
         cand["status"] = "build_rejected"
         save_candidate(cand)
-        reason = (f"edited protected or non-editable files: {sorted(set(protected + outside))}" if protected or outside
-                  else "; ".join(code_problems))
+        reason = (f"protected file changed: {sorted(set(protected))[0]}" if protected
+                  else f"edited non-editable files: {sorted(set(outside))}" if outside else "; ".join(code_problems))
         print(f"{args.cid}: REJECTED, {reason}. Run: ledger.py discard {args.cid} --reason \"{reason}\"")
         sys.exit(1)
     cand["status"] = "built"
@@ -575,12 +580,69 @@ elif args.cmd == "relaunch":
 
 elif args.cmd == "verify":
     stored = json.loads((private_dir(cfg) / "protected.sha256.json").read_text(encoding="utf-8"))
-    current = sha256_protected(cfg)
-    changed = sorted(k for k in set(stored) | set(current) if stored.get(k) != current.get(k))
+    changed = guarded_changes(cfg, stored)
     if changed:
         print(f"Protected files changed since baseline: {changed}\nIf you changed them yourself, run: ledger.py rehash")
         sys.exit(1)
     print("protected files OK")
+
+elif args.cmd == "research-query":
+    # Every research query passes here before it is sent (core.leak, criterion 35).
+    from leak import leaked
+
+    pool = read_jsonl(OPT / "data" / "train.jsonl") if (OPT / "data" / "train.jsonl").exists() else []
+    for split in ("val", "guard", "test"):
+        path = private_dir(cfg) / f"{split}.jsonl"
+        if path.exists():
+            pool += read_jsonl(path)
+    hit = leaked(args.query, pool)
+    RESEARCH_DIR.mkdir(parents=True, exist_ok=True)
+    LEDGER_DIR.mkdir(parents=True, exist_ok=True)
+    if hit:
+        with (LEDGER_DIR / "leaks.log").open("a", encoding="utf-8") as f:
+            f.write(f"{now()} round={args.round} leak blocked\n")  # the case text itself stays out of the repo
+        print("leak blocked: the query repeats case text. Rewrite it as the generic problem family, without our data.")
+        sys.exit(1)
+    with (RESEARCH_DIR / f"round_{args.round}.queries.txt").open("a", encoding="utf-8") as f:
+        f.write(args.query.replace("\n", " ") + "\n")
+    print("query ok: send it")
+
+elif args.cmd == "guard":
+    # core.guard (criterion 31): the main checkout against the hashes recorded at baseline, then every open
+    # candidate's worktree against its parent. A change rejects the round's open candidates, in the ledger.
+    stored = json.loads((private_dir(cfg) / "protected.sha256.json").read_text(encoding="utf-8"))
+    main_changed = guarded_changes(cfg, stored)
+    guarded = guarded_paths(cfg)
+    rejected = []
+    for cand in candidates(args.round):
+        if cand["status"] not in ("approved", "building", "built", "promoted"):
+            continue
+        hit = main_changed[:1]
+        wt = ROOT / cand.get("worktree", "")
+        if not hit and cand.get("worktree") and wt.exists():
+            names = git("diff", "--name-only", cand["parent_commit"], cwd=wt).splitlines()
+            names += [l[3:] for l in git("status", "--porcelain", "--untracked-files=all", cwd=wt).splitlines()]
+            hit = sorted({n.strip('"') for n in names if under(n.strip('"'), guarded)})[:1]
+        if not hit:
+            continue
+        reason = f"protected file changed: {hit[0]}"
+        if cand["status"] == "promoted":  # the round's promotion does not stand
+            state = load_state()
+            state["best"] = cand.get("parent", state.get("best"))
+            round_entry(state, cand["round"])["promoted"] = None
+            write_yaml(STATE_FILE, state)
+        cand.update(status="rejected", decision_reason=reason, rejected_by="guard")
+        save_candidate(cand)
+        rejected.append((cand["id"], reason))
+    for cid, reason in rejected:
+        with (LEDGER_DIR / "guard.log").open("a", encoding="utf-8") as f:
+            f.write(f"{now()} round={args.round} {cid} rejected: {reason}\n")
+        print(f"{cid}: REJECTED by the guard, {reason}")
+    if main_changed or rejected:
+        print(f"protected file changed: {(main_changed or [rejected[0][1].split(': ', 1)[1]])[0]}\n"
+              "Restore it, or run ledger.py rehash if you changed it yourself.")
+        sys.exit(TEST_SET_CHANGED)
+    print("guard OK")
 
 elif args.cmd == "rehash":
     if not sys.stdin.isatty():
@@ -602,17 +664,10 @@ elif args.cmd == "deny-rules":
     # Deny rules for the agent sessions (a deny rule wins over the allowed tools). They cover the CLI's
     # file tools, not every shell command: the hash check (verify) and `ledger.py built` stay the real guards.
     protected = cfg["protected_paths"] + [".optimizer/hints.md", ".optimizer/ledger/state.yaml", ".optimizer/ledger/candidates/"]
-    secret = private_dir(cfg).as_posix()
-    rules = []
-    if args.format == "copilot":  # Copilot CLI --deny-tool
-        rules += [f"write({p}**)" if p.endswith("/") else f"write({p})" for p in protected]
-        rules += [f"read({secret}/**)", f"write({secret}/**)", "shell(git push)"]
-    else:  # Claude Code --disallowedTools; "//" starts an absolute path
-        for p in protected:
-            pattern = f"{p}**" if p.endswith("/") else p
-            rules += [f"Edit({pattern})", f"Write({pattern})"]
-        absolute = "//" + secret.lstrip("/")
-        rules += [f"Read({absolute}/**)", f"Edit({absolute}/**)", f"Write({absolute}/**)", "Bash(git push:*)"]
+    protected += [p for p in guarded_paths(cfg) if p not in protected]
+    from runtimes import RT, RUNTIMES
+
+    rules = (RUNTIMES[args.format] if args.format else RT).deny_rules(protected, private_dir(cfg).as_posix())
     print("\n".join(rules))
 
 elif args.cmd == "stop-event":

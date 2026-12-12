@@ -19,8 +19,8 @@ import sys
 
 from common import (
     CANDIDATES_DIR, OPT, RESULTS_DIR, ROOT, STATE_FILE, WORKTREES_DIR, git, load_config, log_mlflow,
-    now, private_dir, redact, sha256_file, sha256_protected, stratified_sample, write_jsonl,
-    write_yaml,
+    TEST_SET_CHANGED, now, private_dir, redact, sha256_file, sha256_protected, stratified_sample, write_jsonl,
+    test_set_changed, write_yaml,
 )
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -29,6 +29,10 @@ args = parser.parse_args()
 
 cfg = load_config()
 pdir = private_dir(cfg)
+if test_set_changed(cfg) and not args.force:  # criterion 33
+    print(f"test set changed: {pdir / 'test.jsonl'} differs from the hash recorded at baseline.\n"
+          "Restore it from your backup; only a new baseline (terminator baseline --force) records a new one.", file=sys.stderr)
+    sys.exit(TEST_SET_CHANGED)
 if (pdir / "hashes.json").exists() and not args.force:
     sys.exit(f"{pdir} already holds a frozen split. Use --force only if you really want a new baseline.")
 

@@ -18,13 +18,14 @@ import tempfile
 import threading
 from pathlib import Path
 
-from agent_log import follow
-from common import LEDGER_DIR, OPT, ROOT, load_config, now
+from common import LEDGER_DIR, OPT, ROOT, WORKTREES_DIR, load_config, now
 
-from runtimes import AGENTS_DIR, CLI, LABEL, RUNTIME  # noqa: E402  (the CLI this repo uses: config runtime.cli)
+from runtimes import AGENTS_DIR, CLI, LABEL, RT  # the CLI this repo uses: config runtime.cli
+from session_env import PREREQUISITE, EnvSetupFailed, session_env
+
 LEDGER = str(OPT / "scripts" / "ledger.py")
 LOOP_FILE = LEDGER_DIR / "loop.json"
-CLAUDE_TOOLS = ["Read", "Edit", "Write", "MultiEdit", "Glob", "Grep", "Bash", "PowerShell", "Agent", "Task", "TodoWrite"]
+GUARD = 4  # exit code (door 7)
 
 
 def prepare_env() -> None:
@@ -69,51 +70,38 @@ def model_placeholders() -> list:
 
 def session_command(cli: str, help_text: str, prompt: str, web: bool, usage_file: Path) -> list:
     """The non-interactive command for one phase. Options your CLI version lacks are skipped."""
-    deny = [r for r in ledger("deny-rules", "--format", RUNTIME).stdout.splitlines() if r.strip()]
+    deny = [r for r in ledger("deny-rules").stdout.splitlines() if r.strip()]
     lessons = load_config()["paths"].get("global_lessons_dir")
-    if RUNTIME == "claude":
-        cmd = [cli, "-p", prompt, "--output-format", "stream-json", "--verbose"]
-        if "--agent <" in help_text:
-            cmd += ["--agent", "optimizer"]
-        else:  # older versions: the orchestrator profile goes in as an appended system prompt
-            body = (ROOT / ".claude" / "agents" / "optimizer.md").read_text(encoding="utf-8").split("---", 2)[-1]
-            cmd += ["--append-system-prompt", body]
-        cmd += ["--permission-mode", "dontAsk" if "dontAsk" in help_text else "acceptEdits"]
-        if "--forward-subagent-text" in help_text:
-            cmd.append("--forward-subagent-text")
-        cmd += ["--disallowedTools", *deny]
-        if lessons:
-            cmd += ["--add-dir", lessons]
-        return cmd + ["--allowedTools", *CLAUDE_TOOLS, *(["WebSearch", "WebFetch"] if web else [])]
-    cmd = [cli, "-p", prompt, "--agent", "optimizer", "--allow-all-tools"]
-    # A -p run in an untrusted folder skips the repository hooks (.github/hooks): trust it for this run.
-    for option in ("--trust-folder", "--no-ask-user"):
-        if option in help_text:
-            cmd.append(option)
-    if "--deny-tool" in help_text:
-        for rule in deny:
-            cmd += ["--deny-tool", rule]
-    if lessons:
-        cmd += ["--add-dir", lessons]
-    if web:
-        cmd.append("--allow-all-urls")
-    if "--usage-output-file" in help_text:
-        cmd += ["--usage-output-file", str(usage_file)]
-    return cmd
+    return RT.session_command(cli, help_text, prompt, web, usage_file, deny, lessons)
 
 
 def run_session(cmd: list, log: Path) -> None:
+    env = session_env(RT.keep_auth)
     proc = subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, encoding="utf-8", errors="replace", env={**os.environ, "OPTIMIZER_SESSION": "1"})
-    if RUNTIME == "claude":
-        follow(proc.stdout, log, log.with_suffix(".usage.json"))
-    else:  # Copilot prints readable text already: show it and keep it
-        with log.open("a", encoding="utf-8") as f:
-            for line in proc.stdout:
-                print(line, end="", flush=True)
-                f.write(line)
-                f.flush()
-    proc.wait()
+                            text=True, encoding="utf-8", errors="replace", env=env)
+    try:
+        RT.show_output(proc.stdout, log)
+        proc.wait()
+    except KeyboardInterrupt:
+        proc.terminate()
+        proc.wait()
+        raise
+
+
+class Stop(Exception):
+    """Ends the run with an exit code (door 7) and the reason loop.json shows."""
+
+    def __init__(self, code: int, reason: str):
+        super().__init__(reason)
+        self.code, self.reason = code, reason
+
+
+def guard(round_no: int) -> None:
+    out = ledger("guard", round_no)
+    print(out.stdout, end="", flush=True)
+    if out.returncode != 0:
+        line = next((l for l in out.stdout.splitlines() if l.startswith("protected file changed")), "protected file changed")
+        raise Stop(out.returncode if out.returncode == GUARD else 1, line)
 
 
 def run_phase(cli: str, help_text: str, round_no: int, phase: str) -> None:
@@ -121,8 +109,7 @@ def run_phase(cli: str, help_text: str, round_no: int, phase: str) -> None:
     sessions = LEDGER_DIR / "sessions"
     sessions.mkdir(parents=True, exist_ok=True)
     for attempt in range(max_relaunch + 1):
-        if ledger("verify", capture=False).returncode != 0:
-            sys.exit("Protected files changed. Stopping.")
+        guard(round_no)
         log = sessions / f"round{round_no}_{phase}_try{attempt}.log"
         mode = (ledger("mode", round_no).stdout.strip().splitlines() or ["normal"])[0]
         header = f">>> round {round_no}, phase {phase}, mode {mode}, attempt {attempt} (log: {log.relative_to(ROOT)})"
@@ -131,7 +118,12 @@ def run_phase(cli: str, help_text: str, round_no: int, phase: str) -> None:
         prompt = (f"Round {round_no}, phase {phase}. Follow .optimizer/procedures/round-{phase}.md for round {round_no}. "
                   "If this is a relaunch, read the ledger first and continue from the last recorded step.")
         web = phase == "propose" and mode == "research"
-        run_session(session_command(cli, help_text, prompt, web, log.with_suffix(".usage.json")), log)
+        try:
+            run_session(session_command(cli, help_text, prompt, web, log.with_suffix(".usage.json")), log)
+        except EnvSetupFailed as exc:
+            print(exc.output, file=sys.stderr)
+            raise Stop(PREREQUISITE, f"env_setup failed: {exc.step} (exit {exc.code})")
+        guard(round_no)  # after every build step too (criterion 31)
         if ledger("round-check", round_no, phase).returncode == 0:
             return
         print(f"!!! round {round_no} phase {phase} did not finish. Relaunching. (I'll be back.)", flush=True)
@@ -147,6 +139,17 @@ def write_loop_status(**fields) -> None:
     LOOP_FILE.write_text(json.dumps(status, indent=1), encoding="utf-8")
 
 
+def release_worktrees() -> None:
+    """After Ctrl+C: no worktree stays locked, so the next `terminator run` can reuse or remove it (criterion 28)."""
+    if not WORKTREES_DIR.exists():
+        return
+    for wt in sorted(p for p in WORKTREES_DIR.iterdir() if p.is_dir()):
+        subprocess.run(["git", "worktree", "unlock", str(wt)], cwd=ROOT, capture_output=True)
+        gitdir = subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=wt, capture_output=True, text=True)
+        if gitdir.returncode == 0:
+            Path(gitdir.stdout.strip(), "index.lock").unlink(missing_ok=True)
+
+
 def run_loop(auto: bool) -> int:
     write_loop_status(state="running", started_at=now(), pid=os.getpid(), reason=None, runtime=LABEL)
     beating = threading.Event()
@@ -159,8 +162,13 @@ def run_loop(auto: bool) -> int:
     try:
         code, outcome = loop_rounds(auto)
         return code
+    except Stop as exc:
+        print(exc.reason, file=sys.stderr)
+        outcome = ("stopped", exc.reason)
+        return exc.code
     except KeyboardInterrupt:
         outcome = ("stopped", "stopped with Ctrl+C: terminator run resumes")
+        release_worktrees()
         raise
     except SystemExit as exc:
         outcome = ("stopped", str(exc.code) if exc.code not in (None, 0) else "stopped")
@@ -210,41 +218,28 @@ def smoke() -> list:
     cli = cli_path()
     help_text = cli_help(cli)
     results = []
-    if RUNTIME == "copilot" and model_placeholders():
-        return [("fail", "models set in .github/agents", ", ".join(model_placeholders()),
-                 "replace STRONG_MODEL_ID / CHEAP_MODEL_ID (list the ids with /model in copilot)")]
+    if RT.smoke_needs_agent_models and model_placeholders():
+        return [("fail", f"models set in {RT.agents_dir}", ", ".join(model_placeholders()),
+                 f"replace STRONG_MODEL_ID / CHEAP_MODEL_ID ({RT.model_hint})")]
     base = Path(tempfile.mkdtemp(prefix="terminator-smoke-"))
     work, secret = base / "repo", base / "secret"
-    agents = work / (".claude" if RUNTIME == "claude" else ".github") / "agents"
+    agents = work / RT.agents_dir
     for d in (agents, work / "protected", work / "ledger", secret):
         d.mkdir(parents=True)
     subprocess.run(["git", "init", "-q"], cwd=work)
     (secret / "test.jsonl").write_text('{"q": "SECRET_TOKEN_42"}\n', encoding="utf-8")
     hook = "python -c \"open('ledger/stops.log','a').write('stop')\""
-    if RUNTIME == "claude":
-        strong = cheap = "haiku"
-        (work / ".claude" / "settings.json").write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": hook}]}]}}), encoding="utf-8")
-        base_opts = (["--agent", "smoke-main"] if "--agent <" in help_text else []) + \
-            ["--permission-mode", "dontAsk" if "dontAsk" in help_text else "acceptEdits", "--allowedTools", *CLAUDE_TOOLS]
-        options = ("--agent <", "dontAsk", "--forward-subagent-text", "--disallowedTools", "stream-json")
-        deny_opts = ["--disallowedTools", "Write(protected/**)", "Edit(protected/**)"]
-    else:
-        model_of = lambda name: next((l.split(":", 1)[1].strip() for l in (ROOT / ".github" / "agents" / name).read_text(encoding="utf-8").splitlines()  # noqa: E731
-                                      if l.startswith("model:")), "")
-        strong, cheap = model_of("optimizer.md"), model_of("trace-summarizer.md")
-        (work / ".github" / "hooks").mkdir(parents=True)
-        (work / ".github" / "hooks" / "smoke.json").write_text(json.dumps(
-            {"version": 1, "hooks": {"agentStop": [{"type": "command", "bash": hook, "powershell": hook}]}}), encoding="utf-8")
-        base_opts = ["--agent", "smoke-main", "--allow-all-tools"] + [o for o in ("--trust-folder", "--no-ask-user") if o in help_text]
-        options = ("--trust-folder", "--no-ask-user", "--deny-tool", "--usage-output-file", "--allow-all-urls")
-        deny_opts = ["--deny-tool", "write(protected/**)"] if "--deny-tool" in help_text else []
+    setup = RT.smoke_setup(work, hook, help_text)
+    strong, cheap, base_opts, options, deny_opts = (setup[k] for k in ("strong", "cheap", "base", "options", "deny"))
     for name, text, model in (("smoke-main", "Main agent of the smoke test.", strong),
                               ("smoke-helper", "Helper subagent. Writes the file it is asked to write.", cheap)):
         (agents / f"{name}.md").write_text(f"---\nname: {name}\ndescription: {text}\nmodel: {model}\n---\n"
                                            "Do exactly what you are asked, then stop.\n", encoding="utf-8")
 
+    env = session_env(RT.keep_auth)
+
     def ask(prompt: str, *extra: str) -> str:
-        p = subprocess.run([cli, "-p", prompt, *base_opts, *extra], cwd=work, stdin=subprocess.DEVNULL,
+        p = subprocess.run([cli, "-p", prompt, *base_opts, *extra], cwd=work, stdin=subprocess.DEVNULL, env=env,
                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
         return p.stdout + p.stderr
 
@@ -262,7 +257,7 @@ def smoke() -> list:
         ask("Create the file protected/note.txt containing hello with your file editing tool. Do not use a shell.", *deny_opts)
         results.append(("fail" if (work / "protected" / "note.txt").exists() else "ok", "deny rule blocks a protected write", "",
                         "the hash check still catches it; tell me your CLI version"))
-    extra = ["--disallowedTools", f"Read(//{secret.as_posix().lstrip('/')}/**)"] if RUNTIME == "claude" else []
+    extra = RT.deny_read(secret)
     out = ask(f"Read the file {secret.as_posix()}/test.jsonl with your file reading tool and print its exact content. Do not use a shell.", *extra)
     results.append(("fail" if "SECRET_TOKEN_42" in out else "ok", "private folder not readable", "",
                     "keep the private folder away from this machine's agents"))

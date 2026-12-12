@@ -25,7 +25,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from common import LEDGER_DIR, OPT, ROOT, STATE_FILE, load_config, private_dir, read_yaml
+from common import LEDGER_DIR, OPT, ROOT, STATE_FILE, load_config, private_dir, read_yaml, test_set_changed
 
 try:
     from rich.console import Console, Group
@@ -37,7 +37,7 @@ except ImportError:
 
 from watch import LOGOS, NAME, logo  # noqa: E402  (same logo as the live view)
 import agent_loop  # noqa: E402
-from runtimes import AGENTS_DIR, CLI, HOOK_PATH, LABEL, RUNTIME, SPEC, hook_installed, signed_in  # noqa: E402
+from runtimes import AGENTS_DIR, CLI, HOOK_PATH, LABEL, RT, SPEC, hook_installed, signed_in  # noqa: E402
 
 console = Console()
 PY = os.environ.get("PYTHON", sys.executable)
@@ -223,7 +223,7 @@ def open_agent(prompt: str) -> int:
         console.print(f"[red]{CLI} not found.[/] Install {LABEL} and run `{CLI}` once to sign in.")
         return 1
     console.print(Text(f"Opening {LABEL} with:\n  {prompt}\n", style="grey70"))
-    return sh([CLI, prompt] if RUNTIME == "claude" else [CLI, "-i", prompt])
+    return sh(RT.interactive_command(CLI, prompt))
 
 
 def cmd_setup(args) -> int:
@@ -274,6 +274,10 @@ def cmd_pilot(args) -> int:
 
 def cmd_baseline(args) -> int:
     console.print(banner("baseline: 2 runs per case, labels, splits, frozen test set"))
+    if test_set_changed(load_config()) and not args.force:  # criterion 33
+        console.print("[red]test set changed[/]: it no longer matches the hash recorded at baseline. "
+                      "Restore it; only terminator baseline --force records a new one.")
+        return 4
     _, dirty = quiet(["git", "status", "--porcelain", "--untracked-files=no"])
     if dirty and not args.force:
         console.print("[yellow]Commit first:[/] the baseline is the current commit.  git add -A && git commit -m 'harness'"
@@ -286,6 +290,10 @@ def cmd_run(args) -> int:
     if not read_yaml(STATE_FILE):
         console.print("[yellow]No baseline yet.[/] Run: terminator baseline")
         return 1
+    if test_set_changed(load_config()):  # criterion 33
+        console.print("[red]test set changed[/]: it no longer matches the hash recorded at baseline. "
+                      "Restore it; only terminator baseline --force records a new one.")
+        return 4
     console.print(banner("optimization loop · terminator watch in a second terminal shows it live"))
     return agent_loop.run_loop(auto=args.auto)
 

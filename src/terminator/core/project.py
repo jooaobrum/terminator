@@ -107,17 +107,28 @@ def script_env(private_dir: Path) -> dict[str, str]:
     return env
 
 
+STOP_GRACE_S = 30
+
+
 def run_script(root: Path, private_dir: Path, args: list[str]) -> int:
     """Start the repo's pinned `.optimizer/scripts/cli.py` with the project's Python, terminal attached."""
     setting = config_value(root, "runtime", "python") or "python"
     cmd = [*python_argv(setting), str(Path(".optimizer") / "scripts" / "cli.py"), *args]
     try:
-        return subprocess.run(cmd, cwd=root, env=script_env(private_dir)).returncode
-    except KeyboardInterrupt:
-        return 130
+        proc = subprocess.Popen(cmd, cwd=root, env=script_env(private_dir))
     except OSError as exc:
         print(f"could not start {setting!r}: {exc}", file=sys.stderr)
         return 3
+    try:
+        return proc.wait()
+    except KeyboardInterrupt:
+        # The child got the same Ctrl+C: let it record `stopped` and release its worktrees (criterion 28).
+        try:
+            proc.wait(timeout=STOP_GRACE_S)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            proc.kill()
+            proc.wait()
+        return 130
 
 
 SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "worktrees", "__pycache__"}

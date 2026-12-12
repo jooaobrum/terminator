@@ -71,16 +71,47 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def sha256_protected(cfg: dict) -> dict:
-    """Hash every file under the protected paths (relative path -> sha256)."""
+LOCK_FILE = OPT / "terminator.lock"
+# Harness files the loop or the human is meant to write: listed in the lock, but not guarded.
+WRITTEN_BY_THE_LOOP = (".optimizer/lessons/", ".optimizer/hints.md", ".optimizer/architecture.md")
+TEST_SET_CHANGED = 4  # exit code (door 7): a guard stopped the run
+
+
+def lock_listed() -> list:
+    """The repo-relative paths `terminator init` wrote (.optimizer/terminator.lock), the lock itself included."""
+    try:
+        files = json.loads(LOCK_FILE.read_text(encoding="utf-8")).get("files", [])
+    except (OSError, ValueError):
+        return []
+    paths = {f["path"] for f in files if isinstance(f, dict) and f.get("path")} | {".optimizer/terminator.lock"}
+    return sorted(p for p in paths if not any(p == w.rstrip("/") or p.startswith(w) for w in WRITTEN_BY_THE_LOOP))
+
+
+def guarded_paths(cfg: dict) -> list:
+    """Every path the guard watches: the configured protected paths and every lock-listed file (criterion 31)."""
+    return list(dict.fromkeys(list(cfg["protected_paths"]) + lock_listed()))
+
+
+def sha256_protected(cfg: dict, root: Path = ROOT) -> dict:
+    """Hash every guarded file (relative path -> sha256)."""
     hashes = {}
-    for entry in cfg["protected_paths"]:
-        target = ROOT / entry
+    for entry in guarded_paths(cfg):
+        target = root / entry
         files = sorted(p for p in target.rglob("*") if p.is_file()) if target.is_dir() else [target]
         for f in files:
             if f.exists() and "__pycache__" not in f.parts:
-                hashes[str(f.relative_to(ROOT)).replace("\\", "/")] = sha256_file(f)
+                hashes[str(f.relative_to(root)).replace("\\", "/")] = sha256_file(f)
     return hashes
+
+
+def guarded_changes(cfg: dict, stored: dict, root: Path = ROOT) -> list:
+    """Guarded paths whose hash differs from the stored ones. A baseline recorded before lock-listed files were
+    guarded (no lock entry stored) is compared on the configured protected paths only."""
+    current = sha256_protected(cfg, root)
+    if ".optimizer/terminator.lock" not in stored:
+        prefixes = [p.rstrip("/") for p in cfg["protected_paths"]]
+        current = {k: v for k, v in current.items() if any(k == p or k.startswith(p + "/") for p in prefixes)}
+    return sorted(k for k in set(stored) | set(current) if stored.get(k) != current.get(k))
 
 
 def git(*args, cwd: Path = ROOT) -> str:
@@ -98,8 +129,20 @@ def load_split(cfg: dict, split: str) -> list:
     path = pdir / f"{split}.jsonl"
     hashes = json.loads((pdir / "hashes.json").read_text(encoding="utf-8"))
     if sha256_file(path) != hashes[f"{split}.jsonl"]:
-        sys.exit(f"Hash mismatch for {split}.jsonl: the frozen dataset was modified. Stop.")
+        print(f"{split} set changed: {path} no longer matches the hash recorded at baseline. Stop.", file=sys.stderr)
+        sys.exit(TEST_SET_CHANGED)
     return read_jsonl(path)
+
+
+def test_set_changed(cfg: dict) -> bool:
+    """True when a frozen test set exists and its bytes differ from the hash recorded at baseline (criterion 33)."""
+    pdir = private_dir(cfg)
+    try:
+        recorded = json.loads((pdir / "hashes.json").read_text(encoding="utf-8")).get("test.jsonl")
+    except (OSError, ValueError):
+        return False
+    path = pdir / "test.jsonl"
+    return bool(recorded) and (not path.exists() or sha256_file(path) != recorded)
 
 
 def trace_store_uri(cfg: dict) -> str:

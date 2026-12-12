@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 
 from common import (
     CANDIDATES_DIR, LEDGER_DIR, OPT, RESULTS_DIR, ROOT, STATE_FILE, load_config, private_dir, read_jsonl, read_yaml,
-    sha256_protected,
+    guarded_changes,
 )
 
 try:
@@ -290,7 +290,7 @@ def protected_ok(cfg: dict) -> bool:
     """Same check as `ledger.py verify`, at most every 30 s (hashing every refresh would be wasteful)."""
     if time.time() - _verify_cache["at"] > 30:
         saved = private_dir(cfg) / "protected.sha256.json"
-        _verify_cache.update(at=time.time(), ok=(not saved.exists()) or json.loads(saved.read_text(encoding="utf-8")) == sha256_protected(cfg))
+        _verify_cache.update(at=time.time(), ok=(not saved.exists()) or not guarded_changes(cfg, json.loads(saved.read_text(encoding="utf-8"))))
     return _verify_cache["ok"]
 
 
