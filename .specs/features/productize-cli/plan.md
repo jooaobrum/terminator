@@ -44,7 +44,7 @@ repo's harness files and remove it, without touching files by hand.
 | Two runs in one repo corrupt the ledger or the worktrees | `run`, `baseline` and `pilot` take an exclusive lock file in the private folder; a second copy exits 5 and names the PID holding it; a lock whose PID is dead is taken over | 27 |
 | A round pushes, or commits on the user's branch | rounds work only in git worktrees under `.optimizer/worktrees/` on `optimizer/*` branches (screen 12: `optimizer/c011`); terminator's code never runs `git push`; each session's env removes git and GitHub credentials (`GH_TOKEN`, `GITHUB_TOKEN`, `SSH_AUTH_SOCK`, `GIT_ASKPASS`; `GIT_TERMINAL_PROMPT=0`) and adds a per-session git config through `GIT_CONFIG_COUNT` that empties `credential.helper` and sets `remote.<each>.pushurl` to an invalid URL; the deny-`git push` rules are a third layer | 37 |
 | `init` overwrites a user's existing settings, hook or agent file | `init` refuses to overwrite an existing agent or hook file with the same path unless `--force`, lists the conflicts and exits 2; the only files it edits in place are `.gitignore` (a marked block) and `.claude/settings.json` (one hook entry tagged `terminator`), and it saves their original bytes first | 6, 6a, 7 |
-| terminator's hook blocks, slows or breaks a session terminator did not start (a teammate's own Claude or Copilot session, or a session after a pull) | the hook acts only when the session env carries `TERMINATOR_SESSION=<run id>`, which only `core.loop` sets; otherwise it exits 0 at once with no output; `terminator hook stop` never exits 2 and never returns a block decision except on terminator's own sessions, and honours `stop_hook_active`; the hook command itself is guarded so it is a no-op when `terminator` is not installed. The hook stays in `.claude/settings.json` as screen 03 draws it (Q8) | 16a, 16b |
+| terminator's hook blocks, slows or breaks a session terminator did not start (a teammate's own Claude or Copilot session, or a session after a pull) | the hook keeps the legacy command `python .optimizer/scripts/ledger.py stop-event --loop-only`, which acts only when the session env carries `OPTIMIZER_SESSION=1` (set only by `core.loop`, `legacy/.../agent_loop.py:108`) and otherwise writes nothing (`ledger.py:620`); it never exits 2 and never returns a block decision. In a session terminator did not start, a missing `python` is a non-blocking hook error, never a block. The hook stays in `.claude/settings.json` as screen 03 draws it (Q8) | 16a, 16b |
 | A lost or missing repo id silently starts a new private folder, so the frozen test set is re-split | only `init` mints a repo id; every other command exits 3 when the lock exists and the id does not, and lists the private folders whose recorded repo root matches, with `terminator init --relink <id>` | 10a |
 
 ## External behavior
@@ -53,7 +53,7 @@ repo's harness files and remove it, without touching files by hand.
 | --- | --- | --- |
 | `claude` accepts `-p`, `--output-format stream-json`, `--agent`, `--permission-mode`, `--allowed-tools`, `--disallowed-tools`, `--add-dir`, `--model`, `--settings` (Linux) | sandbox | 2026-12-12: `claude --version` → `2.1.346 (Claude Code)`; `claude --help` lists every flag. Not signed in |
 | `copilot` accepts `-p`, `--agent`, `--allow-all-tools`, `--allow-tool`, `--deny-tool`, `--trust-folder`, `--no-ask-user`, `--add-dir`, `--model`, `--log-dir`, `--output-format json` (JSONL) (Linux) | sandbox | 2026-12-12: `npm i @github/copilot` → `GitHub Copilot CLI 1.0.125`; `copilot --help` lists every flag. Not signed in |
-| `claude` loads agents from `.claude/agents/*.md` and runs a Stop hook from `.claude/settings.json` | assumed | the issue says the real CLI "loaded all agents" on Linux. The Stop hook firing needs a signed-in session: **Q2 blocks** |
+| `claude` loads agents from `.claude/agents/*.md` and runs a Stop hook from `.claude/settings.json` | assumed | the issue says the real CLI "loaded all agents" on Linux. The Stop hook firing needs a signed-in session. Q2 answered: stand-ins first, then the owner's `smoke --real` (criterion 46), which gates the support table |
 | A Claude Stop hook that exits 2 stops the session from finishing, and `stop_hook_active` marks a repeat | doc | the break round read it in the 2.1.346 binary's strings ("show stderr to model and prevent task completion"). That is why the hook never exits 2 outside terminator's sessions |
 | Copilot also loads hooks from `.claude/settings.json`, and from `.github/hooks/*.json` in the repo | doc | `copilot help hooks` (1.0.125), read in the break round, 2026-12-12 |
 | Copilot path rules (`write(<path>)`) do not apply to shell commands | doc | `copilot help permissions` (1.0.125): "A rule with a path does not apply to shell commands". So `core.guard` is the mechanism, not the deny rules |
@@ -61,17 +61,18 @@ repo's harness files and remove it, without touching files by hand.
 | A git worktree does not contain git-ignored files from the main checkout | sandbox | 2026-12-12, break round: `git worktree add`, then `.optimizer/.repo-id` is absent |
 | Ubuntu's default `~/.bashrc` returns early in a non-interactive shell, so profile functions need `bash -i` | sandbox | `/etc/skel/.bashrc`: `case $- in *i*) ;; *) return;; esac` |
 | Windows refuses to replace a running `.exe` or the Python in a running venv | assumed | not run here (no Windows). The plan detaches the update (criterion 45), and the Windows CI job in criterion 45 proves it |
-| `copilot` loads agents from `.github/agents/*` and runs an `agentStop` hook from `.github/hooks/*.json`, with the command in a `powershell` field on Windows and a `bash` field on Linux | assumed | the npm package carries no schema; docs.github.com is not reachable from here. **Q2 blocks** |
-| Claude Code on native Windows runs without Git Bash, and its hook commands run under PowerShell or cmd | assumed | not checked. If Claude Code still needs Git for Windows, story 1 cannot be met for Claude on Windows. **Q3 blocks** |
-| Both CLIs' `--deny-tool` / `--disallowed-tools` rules block an edit to a protected path inside a non-interactive session | assumed | needs a signed-in session: **Q2 blocks** |
+| `copilot` loads agents from `.github/agents/*` and runs an `agentStop` hook from `.github/hooks/*.json`, with the command in a `powershell` field on Windows and a `bash` field on Linux | assumed | the format is the one `legacy/copilot/.github/hooks/optimizer.json` uses; `copilot help hooks` (1.0.125) lists the repo hooks folder. Firing needs a signed-in session: Q2 answered, so criterion 46 checks it |
+| Claude Code on native Windows runs without Git Bash, and its hook commands run under PowerShell or cmd | assumed | not checked here. Q3 answered: if Claude Code needs Git for Windows, the README and support table say so for that combination (criterion 48) |
+| Both CLIs' `--deny-tool` / `--disallowed-tools` rules block an edit to a protected path inside a non-interactive session | assumed | needs a signed-in session. Q2 answered: `core.guard` is the mechanism that holds without it, and criterion 46 checks the rules |
 | `uv tool install git+https://github.com/jooaobrum/terminator` puts a native `terminator.exe` on PATH on Windows (PS 5.1 and 7) and `terminator` on Ubuntu | doc | uv documents `uv tool install` with git sources and the `~/.local/bin` / `%USERPROFILE%\.local\bin` shim dir. The Windows run is proven by the CI job in criterion 3 |
 | GitHub Actions `windows-latest` gives PowerShell 5.1 (`powershell`) and 7 (`pwsh`) | doc | the runner images README lists both |
-| The legacy harness code (the two editions' scripts, agents, procedures, config, hints, levers, licenses and the 34-check pilot) is available to port | assumed | the repo holds only `README.md` and `.gitignore` at `7f79609`. **Q1 blocks** |
+| The legacy harness code is available to port | test | on `main`, merged into this branch: `legacy/claude-code/` and `legacy/copilot/` (133 files). `diff -rq` of the two `.optimizer/` folders is empty: the editions differ only in `.claude/` vs `.github/` and the README. The legacy pilot is `scripts/pilot.py`, and `agent_loop.py` already has a real-CLI smoke (line 209) |
 
 ## Shape
 
-This ports the two existing editions into one package and reuses their shared harness scripts as
-they are: they are copied into each repo's `.optimizer/`, so the method does not change. Every rule
+This ports the two existing editions into one package and reuses their shared harness scripts
+(`legacy/claude-code/.optimizer/scripts/`, identical in both editions) with the small changes listed under
+Changes underneath: they are copied into each repo's `.optimizer/`, so the method does not change. Every rule
 that changes an outcome runs in `terminator.core` and `terminator.adapters`, which pytest covers
 directly: file planning, hash and merge decisions, which files `remove` and `upgrade` touch, the
 status computation, guard checks, the leak check and the doctor checks. The CLI layer only parses
@@ -81,8 +82,8 @@ flags and renders.
 2. `terminator.core.repo` (new): finds the main checkout through `git rev-parse --git-common-dir` (so it gives the same answer inside a round's worktree), reads `.optimizer/terminator.lock` (door 2), resolves the private folder (door 3), and checks that the folder is outside the repo, on every command
 3. `terminator.adapters` (new; one module each for `claude` and `copilot`): builds the session command, the agent files, the hook file, the sign-in check and the event parser. This is the only place the CLI name is branched on (AD-001)
 4. `terminator.core.install` (new) for `init`/`upgrade`/`remove` (and `terminator.ui` (new) renders every screen in `captures/`, with an ASCII fallback): plans the file changes against the lock and the hashes, then applies them through `terminator.core.fs` (new), which refuses any path outside the repo and the private folder
-5. `terminator.core.loop` (new) for `setup`/`baseline`/`run`/`final`/`pilot`: creates each round's worktree and copies the lock-listed harness files into it, starts the repo's pinned `.optimizer/scripts/*` with the tool's own Python, spawns sessions through the adapter with the session env (`TERMINATOR_SESSION`, credentials stripped, `env_setup` applied), and runs `core.guard` and `core.leak`
-6. out: files in the repo; ledger, `loop.json`, traces and data in the private folder; `watch`/`status` read `loop.json` and the ledger; `status --json` prints the door 4 object; the hook calls back into `terminator hook stop`
+5. `terminator.core.loop` (new) for `setup`/`baseline`/`run`/`final`/`pilot`: creates each round's worktree and copies the lock-listed harness files into it, starts the repo's pinned `.optimizer/scripts/*` with the tool's own Python, spawns sessions through the adapter with the session env (`OPTIMIZER_SESSION=1`, credentials stripped, `env_setup` applied), and runs `core.guard` and `core.leak`
+6. out: files in the repo; ledger, `loop.json`, traces and data in the private folder; `watch`/`status` read `loop.json` and the ledger; `status --json` prints the door 4 object; the stop hook appends to the ledger through the repo's pinned `ledger.py stop-event`
 
 ```mermaid
 flowchart LR
@@ -96,7 +97,7 @@ flowchart LR
     CLI -->|5. setup/baseline/run| LOOP["terminator.core.loop (new)"]
     LOOP --> AD
     AD -->|"session cmd (door 6)"| AGENT["claude or copilot CLI (exists)"]
-    AGENT -->|"hook: terminator hook stop (door 6)"| CLI
+    AGENT -->|"hook: python .optimizer/scripts/ledger.py stop-event (door 6)"| LOOP
     LOOP --> PRIV[("~/.terminator/&lt;repo-id&gt;/ (door 3)")]
     CLI -->|"6. watch / status --json (door 4)"| PRIV
 ```
@@ -105,10 +106,14 @@ flowchart LR
 
 | Front | What changes |
 | --- | --- |
-| domain | "edition" goes away: the CLI choice is one field, `cli`, in the lock and config. The legacy launchers' edition checks become adapter calls |
+| domain | "edition" goes away: the CLI choice is one field, `cli`, in the lock and in `config.yaml`. Today the scripts guess it from which folder exists: `RUNTIME = "claude" if (ROOT / ".claude" / "agents").exists() else "copilot"` (`agent_loop.py:24`, `watch.py:36`), so a repo with both folders is misread. Every `RUNTIME` branch moves into the adapters |
 | stored data | repos set up with a legacy zip have no lock file: `init` reports each existing harness file as a conflict and needs `--adopt`, which records them as `adopted` (user-owned: never replaced, never deleted) (criterion 9). Legacy private data inside the repo is not moved: `doctor` reports it (criterion 25). The private folder stores `origin.json` (the repo root path and repo id) so that `--relink` can find it |
-| readers | `watch`, `status`, `final` and `logs` read the private folder instead of in-repo paths. The agents and hooks call `terminator hook ...` instead of `.sh`/`.ps1` paths |
-| shared code | the legacy scripts are not in this repo (Q1), so their callers cannot be grepped yet. When the code arrives, every launcher-to-script call is listed here before S1 starts |
+| readers | `watch`, `status`, `final` and `logs` read the private folder instead of in-repo paths. The agents and hooks keep calling `python .optimizer/scripts/...` (door 6) |
+| shared code | `RUNTIME` (`grep -rn RUNTIME legacy/claude-code/.optimizer/scripts`): `agent_loop.py:24,50,67,75,109,214,219,225,266`, `cli.py:40,44,87,103,112,231`, `watch.py:36` - each moves into `terminator.adapters` (criterion 18) |
+| shared code | `common.private_dir(cfg)` reads `paths.private_dir: "../optimizer-private"` from the committed config. It changes to read `OPTIMIZER_PRIVATE_DIR`, which `terminator` sets from door 3, falling back to the config only when unset. Callers (`grep -rn "private_dir(" scripts`): `baseline.py`, `cli.py`, `common.py` (×3), `compare.py`, `eval.py` (×2), `final_eval.py`, `ledger.py` (×3), `pilot.py`, `watch.py` - each runs under `terminator`, which always sets it (criterion 8) |
+| shared code | `ledger.py:446` names candidate branches `opt/<cid>`; screen 12 and the issue's step 11 say `optimizer/<cid>`. New candidates get `optimizer/<cid>`; a ledger entry keeps the branch it recorded, so an in-flight `opt/c007` still resolves |
+| shared code | the legacy `cli.py` commands (`home`, `doctor`, `setup`, `architecture`, `smoke`, `pilot`, `baseline`, `run`, `watch`, `status`, `logs`, `final`) move into `terminator.cli`; `architecture` is kept. The launchers `terminator`, `terminator.ps1` and `terminator.cmd` are dropped (Q5) |
+| shared code | `agent_loop.prepare_env` already writes a `python` shim into `.optimizer/.bin/` and puts it on the session PATH, so agents, procedures and the hook call `python .optimizer/scripts/...` with the tool's own interpreter. Kept as is |
 
 ```mermaid
 erDiagram
@@ -156,7 +161,6 @@ so the commands are listed here:
 - `terminator status` - in: `--json` - out: the door 4 object (screen 14) - exit `0`; `2` no lock
 - `terminator doctor` - in: `--json` - out: one line per check, either ok or the problem with a one-line fix - exit `0` all ok; `3` any failure
 - `terminator setup|baseline|run|watch|final|logs|smoke|pilot` - in: today's flags, plus `--yes` on prompts - out: today's output - exit `0`; `1` failure; `2` no lock, or the lock's schema is newer than this tool supports; `3` repo id missing; `4` guard tripped; `5` another run holds the lock; `130` interrupted
-- `terminator hook stop` - in: the event JSON on stdin from the agent CLI - out: the hook reply on stdout, only on terminator's own sessions - always exit `0`. Errors go to the private log, never to the exit code, because exit 2 keeps a Claude session running
 - `terminator init --relink <repo_id>` - re-attaches a clone to an existing private folder - exit `0`; `2` no such folder
 
 Who may call: anyone who can run the command, with write access to the repo for commands that write.
@@ -169,9 +173,9 @@ Who may call: anyone who can run the command, with write access to the repo for 
 | 2. Lock file | `.optimizer/terminator.lock`, JSON: `{"schema": 1, "version": "0.1.0", "cli": "claude", "files": [{"path": ".claude/agents/builder.md", "sha256": "...", "mode": "owned"}, {"path": ".optimizer/hints.md", "sha256": "...", "mode": "adopted"}, {"path": ".gitignore", "mode": "merged", "block": "# >>> terminator", "original": "<private>/originals/.gitignore"}, {"path": ".claude/settings.json", "mode": "merged", "entry": "hooks.Stop[terminator]", "original": "<private>/originals/settings.json"}]}`, with paths always `/`-separated. A tool reads lock `schema` N and N-1, and refuses a newer one with exit 2 | TOML or YAML: they need a parser dependency on 3.10, and JSON lets `--json` consumers read it as is |
 | 3. Private folder and repo id | `$TERMINATOR_HOME` or `~/.terminator` (`%USERPROFILE%\.terminator` on Windows), then `/<repo_id>/`, where `repo_id` is `<repo folder name>-<4 hex>` as screen 03 draws (`shop-agent-3f9a`), re-drawn on a clash with another repo's `origin.json`. It is kept per clone in `.optimizer/.bin/repo-id`, which the `.gitignore` block already covers (`.optimizer/worktrees/`, `.optimizer/.bin/`), and read through the git common dir from any worktree. `TERMINATOR_HOME` must be absolute | an id hashed from the remote URL: two clones of one repo on the same machine would share data and race the ledger. An id in the committed lock does the same for every clone |
 | 4. `status --json` contract | as screen 14: `{"repo": "shop-agent", "cli": "claude", "version": "0.1.0", "state": "awaiting_review", "needs_human": true, "action": "review round 3: 3 proposals", "round": 3, "max_rounds": 6, "best": "c004", "val_net_gain_total": 8, "eta_minutes": 95, "final": null}`. `state` is one of `not_set_up`, `running`, `awaiting_review`, `stalled`, `stopped`, `needs_fix`, `finished`, `done` (one per watch bar, plus before `init`). Keys are only ever added | the free-form `status` text: CI and other agents would scrape it, and it changes with the screen |
-| 5. Runtime dependencies | `rich` (the `watch` screen, colours on PS 5.1) and `questionary` (arrow-key selection); nothing else. Prompts fall back to numbered choices when stdin is not a TTY | curses: it is not in Windows Python. Stdlib-only numbered prompts: criterion 4 of the issue asks for "selection, not typing ids" |
-| 6. Hook and agent command strings | hooks and agents call `terminator hook stop` and `terminator <cmd>`: never a shell script, never an absolute Python path. Claude's hook is in `.claude/settings.json`, Copilot's in `.github/hooks/optimizer.json`; both are gated by `TERMINATOR_SESSION` and no-op when `terminator` is missing | `python .optimizer/scripts/hook.py`: on Windows `python` may be the Store alias or a different interpreter. An absolute path breaks for every teammate who clones |
-| 7. Exit codes | `0` ok, `1` failure, `2` usage / no lock / conflict, `3` prerequisite missing, `4` guard tripped, `5` run lock held, `6` update not possible, `130` interrupted. `hook stop` always exits `0` | a single non-zero code: CI could not tell "needs setup" from "guard tripped" |
+| 5. Runtime dependencies | the legacy set, now installed with the tool instead of into the user's project: `pyyaml`, `mlflow`, `rich`, `questionary` (the launcher checks these today: `legacy/claude-code/terminator`). Nothing else. Prompts fall back to numbered choices when stdin is not a TTY | asking the user to `pip install` them into their own project, as today: it is the manual step the issue removes. Dropping `mlflow`: the harness method uses it, and changing the method is out of scope |
+| 6. Hook and agent command strings | unchanged from legacy: `python .optimizer/scripts/ledger.py stop-event --loop-only` in `.claude/settings.json` and in both the `bash` and `powershell` fields of `.github/hooks/optimizer.json`, and `python .optimizer/scripts/<x>.py` in agents and procedures. `python` resolves to the tool's interpreter through the `.optimizer/.bin` shim on the session PATH. This keeps the scripts pinned per repo (issue decision 2) | `terminator hook stop`: it would run the globally installed version's code against a repo pinned to another version (break round H7), and it fails in every session where `terminator` is not on PATH |
+| 7. Exit codes | `0` ok, `1` failure, `2` usage / no lock / conflict, `3` prerequisite missing, `4` guard tripped, `5` run lock held, `6` update not possible, `130` interrupted | a single non-zero code: CI could not tell "needs setup" from "guard tripped" |
 
 - Nothing else in this change is hard to reverse
 
@@ -195,7 +199,7 @@ windows-latest.
 6a. IF `.claude/settings.json` already exists THEN `init` SHALL keep every key the user had, add only one Stop hook entry tagged `terminator`, and save the original bytes
    - existing `{"permissions": {...}, "hooks": {"Stop": [user's]}}` → both Stop hooks present; `remove` → original bytes back
 7. IF an agent file with the same path already exists and `--force` is not given THEN `init` SHALL write nothing, list each conflicting path, and exit 2
-8. IF `TERMINATOR_HOME` is relative, or resolves inside the repo root or a worktree, THEN every command (the hook included) SHALL write nothing and exit 2 with `private folder must be an absolute path outside the repo`
+8. WHEN any command starts a script THEN it SHALL set `OPTIMIZER_PRIVATE_DIR` to the door 3 folder; IF `TERMINATOR_HOME` is relative, or resolves inside the repo root or a worktree, THEN every command (the hook included) SHALL write nothing and exit 2 with `private folder must be an absolute path outside the repo`
    - `TERMINATOR_HOME=../data` → exit 2 (relative); `TERMINATOR_HOME=<repo>/data` set after `init`, then `setup` → exit 2; `TERMINATOR_HOME=/srv/t` → accepted
 9. IF legacy harness files exist and there is no lock THEN `init` SHALL list them and exit 2, and WHEN `--adopt` is given THEN it SHALL record them in the lock as `adopted` and not overwrite them
 10. WHEN `init` runs THEN it SHALL create the private folder `<home>/<repo_id>/` with `origin.json`, and `.optimizer/.bin/repo-id` holding the door 3 id
@@ -214,10 +218,10 @@ The Copilot adapter writes its own files, and `init`/`remove` pass the S1 tests 
 
 **Acceptance Criteria**
 
-16. WHEN the user runs `terminator init --yes --cli copilot ...` THEN the system SHALL write `.optimizer/`, `.github/agents/` (8 agents), `.github/hooks/optimizer.json` with an `agentStop` hook whose `bash` and `powershell` commands are both `terminator hook stop`, the `.gitignore` block and the lock
-16a. IF `terminator hook stop` runs in a session without `TERMINATOR_SESSION` (a teammate's own session, or Copilot loading the hook) THEN it SHALL exit 0 within 1 s, print nothing, and write nothing to the repo
-    - no lock, no repo id, or no `TERMINATOR_SESSION` → exit 0 with empty stdout; `stop_hook_active: true` on terminator's session → no block decision
-16b. IF `terminator` is not on PATH THEN the Copilot hook command SHALL still exit 0 (the `bash` and `powershell` commands guard on the command being present)
+16. WHEN the user runs `terminator init --yes --cli copilot ...` THEN the system SHALL write `.optimizer/`, `.github/agents/` (8 agents), `.github/hooks/optimizer.json` with the door 6 `agentStop` hook, the `.gitignore` block and the lock
+16a. IF the stop-event hook runs in a session without `OPTIMIZER_SESSION=1` (a teammate's own session, or Copilot loading `.claude/settings.json`) THEN it SHALL exit 0, print nothing, and write nothing
+    - no `OPTIMIZER_SESSION` → `stops.log` unchanged, exit 0; `OPTIMIZER_SESSION=1` → one line appended, exit 0
+16b. The stop-event hook SHALL NOT exit 2 or print a block decision on any path, including no lock, no repo id and a broken ledger (a test feeds each and asserts the exit code is never 2)
 17. WHERE the CLI is `copilot` the system SHALL meet criteria 5–15, tested by the same parametrised tests
 18. The package SHALL NOT, outside `terminator/adapters/`, compare against the strings `"claude"` or `"copilot"` (a test greps the package for it)
 
@@ -230,7 +234,7 @@ A user with no flags is asked by selection, and every missing prerequisite expla
 19. WHEN the user runs `terminator init` in a TTY THEN the system SHALL show the screen in `.specs/features/productize-cli/captures/02_init_questions.png`: the banner with `run  not set up yet`, then by selection the CLI (each found, with version and sign-in), the strong model (optimizer, builder, analyzer), the cheap model (trace summaries, scoring), how to run one case (the entry point found in `pyproject.toml`, or `I'll wire it with \`terminator setup\``), the eval cases (with the count found) and the optional command to run before each session; each detected value is the default
 20. IF neither `claude` nor `copilot` is on PATH THEN `init` SHALL exit 3 and print the install command for each
 21. IF stdin is not a TTY and `--yes` is not given THEN `init` SHALL exit 2 with `no TTY - pass --yes and the options`
-22. WHEN the user runs `terminator doctor` on a repo with problems THEN the system SHALL show the screen in `.specs/features/productize-cli/captures/04_doctor_problems.png`, with the fixes for the problems named on its `checks` lines, each failure with its one-line fix, and the `next` box holding the single most important fix, and exit 3 if any check failed. WHEN every check passes THEN it SHALL show the screen in `.specs/features/productize-cli/captures/05_doctor_green.png` with `next: terminator run (and terminator watch in a second terminal)`. The checks are those in screen 04 (Python packages, git repository, working tree committed, the CLI, signed in, agents 8 of 8, models set in the agent files, stop hook, private folder outside the repo, cases, adapter wired, architecture document, hints.md, baseline, protected files unchanged), plus: CLI not installed, CLI not signed in, not a git repo, cases file missing, hook not pointing at `terminator hook stop`, `terminator` not on PATH from the hook's shell, repo id missing, `TERMINATOR_HOME` relative or inside the repo, lock schema newer than the tool
+22. WHEN the user runs `terminator doctor` on a repo with problems THEN the system SHALL show the screen in `.specs/features/productize-cli/captures/04_doctor_problems.png`, with the fixes for the problems named on its `checks` lines, each failure with its one-line fix, and the `next` box holding the single most important fix, and exit 3 if any check failed. WHEN every check passes THEN it SHALL show the screen in `.specs/features/productize-cli/captures/05_doctor_green.png` with `next: terminator run (and terminator watch in a second terminal)`. The checks are those in screen 04 (Python packages, git repository, working tree committed, the CLI, signed in, agents 8 of 8, models set in the agent files, stop hook, private folder outside the repo, cases, adapter wired, architecture document, hints.md, baseline, protected files unchanged), plus: CLI not installed, CLI not signed in, not a git repo, cases file missing, hook missing or not the door 6 command, repo id missing, `TERMINATOR_HOME` relative or inside the repo, lock schema newer than the tool
 23. WHEN `doctor` runs on Windows and on Ubuntu with the same broken repo THEN it SHALL print the same problem lines (the fixes may name OS-specific commands)
 24. The sign-in check SHALL use only read-only CLI calls and SHALL NOT write to the CLI's home folder (criterion 36's test covers it)
 24a. IF the CLI is Copilot THEN the doctor screen SHALL name `.github/agents` and `.github/hooks/optimizer.json` in its checks, and the model-placeholder fix SHALL name the selected CLI's own model command (issue UI defect 1: `ids: /model in copilot` shown on Claude)
@@ -246,7 +250,7 @@ A user with no flags is asked by selection, and every missing prerequisite expla
 26a. WHEN `core.loop` creates a round's worktree THEN it SHALL copy every lock-listed harness file from the main checkout into it before the session starts, so a session works the same whether the harness files are committed or not
 26b. WHEN a command or the hook runs inside a round's worktree THEN it SHALL resolve the same repo id and private folder as the main checkout
 26c. WHEN the user runs `terminator baseline` THEN the system SHALL show the screen in `.specs/features/productize-cli/captures/06_baseline.png`: cases × runs at a commit, a progress bar with runs, minutes and cost, then labels, splits, the promotion threshold, the frozen test hash and `next: terminator run   and in another terminal:  terminator watch`
-26. The pilot with Python stand-ins for `claude` and `copilot` SHALL pass every check the legacy pilot had (34 or more), on `ubuntu-latest` and `windows-latest`, for each CLI: four CI jobs on every push
+26. The pilot with Python stand-ins for `claude` and `copilot` SHALL pass every check the legacy pilot had (34 or more, from `legacy/claude-code/.optimizer/scripts/pilot.py`), on `ubuntu-latest` and `windows-latest`, for each CLI: four CI jobs on every push
 27. IF a second `run`, `baseline` or `pilot` starts while one holds the run lock THEN it SHALL exit 5 and print the holding PID; IF the holding PID is dead THEN it SHALL take the lock over
 28. WHEN the user presses Ctrl+C during `run` THEN the system SHALL set `loop.json` state to `stopped`, leave no worktree locked, and exit 130; WHEN `run` starts again THEN it SHALL resume from the ledger without repeating a recorded round
 29. WHILE proposals wait for review the system SHALL show the screen in `.specs/features/productize-cli/captures/08_watch_your_turn.png`, with the yellow `YOUR TURN` bar naming the round, the proposal count and `answer in the terminal running terminator run`; the review is S5
@@ -318,7 +322,7 @@ What is claimed is what ran.
 
 **Acceptance Criteria**
 
-46. WHEN the owner runs `terminator smoke --real` THEN the system SHALL, on a signed-in machine, check that the CLI accepts the session command, loads the 8 agents, runs the stop hook, blocks an edit to a protected file, fails a `git push` from the session, and leaves the hashes of the CLI's settings and sign-in files unchanged, and SHALL exit 1 naming the check that failed
+46. WHEN the owner runs `terminator smoke --real` (built from the legacy smoke in `agent_loop.py:209`) THEN the system SHALL, on a signed-in machine, check that the CLI accepts the session command, loads the 8 agents, runs the stop hook, blocks an edit to a protected file, fails a `git push` from the session, and leaves the hashes of the CLI's settings and sign-in files unchanged, and SHALL exit 1 naming the check that failed
 47. WHERE CI secrets for a CLI are present THEN an optional CI job SHALL run `smoke --real` for that CLI on both OSes
 48. The README SHALL have a quick start per OS, the commands reference, how to remove it, the documented file list (criterion 5), and a support table whose rows are only the combinations with a passing run (stand-in CI, real smoke, real signed-in round), each linked to its run
 49. The owner SHALL run one full real round per combination (4 in total) on a sample agent and attach the ledger and `watch` output to issue #1. This is owner-run and gates the README's "supported" column, not the merge
@@ -334,28 +338,37 @@ What is claimed is what ran.
 | A PyPI release, public branding, and the name check | issue decision 1: a check before any public release, not this build |
 | Changes to the harness method (gates, scoring, review rules) | issue; the scripts are ported unchanged |
 | Moving legacy in-repo private data automatically | it moves user data. `doctor` reports it instead (criterion 25) |
-| Keeping the bash/`.ps1`/`.cmd` launchers | the issue allows them as optional shims. They are dropped unless Q5 says keep them |
+| Keeping the bash/`.ps1`/`.cmd` launchers | Q5: "ok" to drop them |
 | Running real signed-in rounds from this cloud session | no account here; criteria 49–50 are the owner's |
 
 ## Assumptions
 
 | Assumption | Chosen default | Rationale | Confirmed? |
 | --- | --- | --- | --- |
-| Where the legacy code comes from | the owner commits both editions to `legacy/claude/` and `legacy/copilot/` on this branch before S1 | the repo is empty; nothing can be ported without it | n |
-| How the real hook/deny behavior is verified before go-live | build on stand-ins; the owner runs `smoke --real` (criterion 46) on Windows and Ubuntu once S2 lands, and the plan is amended if it disagrees | no signed-in CLI here; this does not block the build, only the support claim | n |
-| Claude Code on Windows with no Git Bash | support it if Claude Code runs natively; if it needs Git for Windows, the README says so and the support table marks Claude-on-Windows "needs Git for Windows" | the issue's target user has no bash | n |
-| Where Claude's Stop hook lives | in `.claude/settings.json` as screen 03 draws it, gated by `TERMINATOR_SESSION` and a no-op when `terminator` is missing; the alternative is per-session `--settings`, which would be a departure from screens 03-05 | break round H1: a committed hook runs in every teammate's Claude and Copilot session. Gating removes the harm and keeps the source | n |
-| Sample data at hand-over | the snapshot tests carry a `shop-agent` fixture (60 cases, 3 rounds) that reproduces every captured state; it is test data, not shipped in the package | the captures' states must be reachable for the snapshot tests (criterion 63) and the review | n |
-| What "never changes the CLIs' global settings" covers | terminator's own writes, plus the CLI's settings and sign-in files (checked by hash in `smoke --real`); the CLIs' own session bookkeeping (`~/.claude.json` project entries, caches) is accepted | break round H9: a real `claude -p` writes these itself, and no wrapper can stop it | n |
-| Legacy launchers | dropped | AD-003; fewer paths to test | n |
-| Private folder location on Windows | `%USERPROFILE%\.terminator`, overridable by `TERMINATOR_HOME` | the issue says `~/.terminator/`; one rule for both OSes | n |
-| Harness files in git | `.optimizer/` (minus runtime paths), the agents, hooks and the lock are meant to be committed; `.optimizer/.bin/` (repo id) and `.optimizer/worktrees/` are git-ignored | the issue pins the version per repo, and teammates share it | n |
+| Where the legacy code comes from | `legacy/claude-code/` and `legacy/copilot/` on `main` | Q1: "yes its there" | y |
+| How the real hook/deny behavior is verified before go-live | as much as possible with stand-ins in CI on both OSes, then the owner runs `smoke --real` (criterion 46) on Windows and Ubuntu, and the plan is amended if it disagrees | Q2: "test as much as possible in a simulated env first, but yes run a smoke" | y |
+| Claude Code on Windows with no Git Bash | support it if Claude Code runs natively; if it needs Git for Windows, the README says so and the support table marks Claude-on-Windows "needs Git for Windows" | Q3: "ok" | y |
+| Where Claude's Stop hook lives | in `.claude/settings.json` as screen 03 draws it, gated by `OPTIMIZER_SESSION=1` (the legacy gate); the alternative was per-session `--settings`, a departure from screens 03-05 | Q8: "ok" | y |
+| Sample data at hand-over | the snapshot tests carry a `shop-agent` fixture (60 cases, 3 rounds) that reproduces every captured state; it is test data, not shipped in the package | user: "Accept others" (Q10) | y |
+| What "never changes the CLIs' global settings" covers | terminator's own writes, plus the CLI's settings and sign-in files (checked by hash in `smoke --real`); the CLIs' own session bookkeeping (`~/.claude.json` project entries, caches) is accepted | user: "Accept others" (Q9) | y |
+| Legacy launchers | dropped | Q5: "ok" | y |
+| Private folder location on Windows | `%USERPROFILE%\.terminator`, overridable by `TERMINATOR_HOME` | user: "Accept others" | y |
+| Harness files in git | `.optimizer/` (minus runtime paths), the agents, hooks and the lock are committed; `.optimizer/.bin/` (repo id, python shim) and `.optimizer/worktrees/` are git-ignored | Q7: "yes" | y |
 
-**Open questions:** Q1 legacy code (blocks), Q2 real hook and deny verification (blocks), Q3 Claude Code on Windows without Git Bash (blocks), Q5 legacy launchers, Q6 what must never happen, Q7 whether the harness files are committed, Q8 Claude's hook stays in `.claude/settings.json`, gated (as the screens draw), Q9 what "never changes the CLIs' global settings" covers, Q10 sample data at hand-over. Q4 (merging an existing `.claude/settings.json`) is back, and answered by criterion 6a unless you object.
+**Open questions:** QV - the five `assumed` rows in `## External behavior` (agent and hook loading on both CLIs, deny rules, Claude Code on Windows without Git Bash, replacing a running `.exe` on Windows) - `blocks go-live`, not the build: per Q2 they are tested with stand-ins and Windows CI first, then by the owner's `smoke --real` (criterion 46); the support table claims nothing until they pass (criterion 48).
 
 ## Answers
 
-none - no question was asked yet
+- Q1 legacy code: "yes its there" - External behavior (legacy row), Changes underneath (shared code rows), criteria 18, 26, 46
+- Q2 real hook and deny verification: "test as much as possible in a simulated env first, but yes run a smoke" - criteria 26, 32, 46, 47; Assumptions
+- Q3 Claude Code on Windows without Git Bash: "ok" - criterion 48; Assumptions
+- Q4 merging an existing `.claude/settings.json`: "Accept others" - criteria 6a, 14
+- Q5 drop the legacy launchers: "ok" - Changes underneath; Assumptions
+- Q6 what must never happen: "idk" - `## Must never` keeps the 12 rows proposed, each with its mechanism and criterion; no row added or dropped
+- Q7 commit the harness files and the lock: "yes" - criterion 5; Assumptions
+- Q8 keep the gated hook in `.claude/settings.json`: "ok" - criteria 4, 16a, 16b; door 6; Assumptions
+- Q9 scope of "never changes the CLIs' global settings": "Accept others" - criteria 36, 46; Assumptions
+- Q10 `shop-agent` fixture for the snapshot tests: "Accept others" - criterion 63; Assumptions
 
 ## Differences from the source
 
