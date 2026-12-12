@@ -39,7 +39,7 @@ import subprocess
 import sys
 
 from common import (
-    CANDIDATES_DIR, LEDGER_DIR, OPT, RESULTS_DIR, ROOT, STATE_FILE, TEST_SET_CHANGED, WORKTREES_DIR, git, guarded_changes, guarded_paths,
+    CANDIDATES_DIR, LEDGER_DIR, OPT, RESULTS_DIR, ROOT, STATE_FILE, TEST_SET_CHANGED, WORKTREES_DIR, git, deny_paths, guarded_changes, guarded_paths,
     load_config, now, private_dir, read_jsonl, read_yaml, sha256_protected, write_yaml,
 )
 
@@ -665,7 +665,7 @@ def main() -> None:
         # Deny rules for the agent sessions (a deny rule wins over the allowed tools). They cover the CLI's
         # file tools, not every shell command: the hash check (verify) and `ledger.py built` stay the real guards.
         protected = cfg["protected_paths"] + [".optimizer/hints.md", ".optimizer/ledger/state.yaml", ".optimizer/ledger/candidates/"]
-        protected += [p for p in guarded_paths(cfg) if p not in protected]
+        protected += [p for p in deny_paths(cfg) if p not in protected]
         from runtimes import RT, RUNTIMES
 
         rules = (RUNTIMES[args.format] if args.format else RT).deny_rules(protected, private_dir(cfg).as_posix())

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 
@@ -173,12 +174,13 @@ def test_session_command_denies_every_protected_path(repo, standins, run, cli_na
     assert p.returncode == 0, p.stderr
     data = json.loads(p.stdout)
     cmd = " ".join(data["cmd"])
-    for path in data["guarded"]:
-        pattern = f"{path}**" if path.endswith("/") else path
-        if cli_name == "claude":
-            assert f"Edit({pattern})" in cmd and f"Write({pattern})" in cmd, path
-        else:
-            assert f"write({pattern})" in cmd, path
+    rule = r"(?:Edit|Write)\(([^)]*)\)" if cli_name == "claude" else r"write\(([^)]*)\)"
+    patterns = re.findall(rule, cmd)
+    for path in data["guarded"]:  # each guarded path is denied, by itself or by a folder rule above it
+        assert any(path == p or (p.endswith("/**") and path.startswith(p[:-2])) or p == f"{path}**"
+                   for p in patterns), path
+    # cmd.exe runs the CLI's .cmd launcher on Windows and stops at 8191 characters
+    assert len(subprocess.list2cmdline(data["cmd"])) < 6000, len(subprocess.list2cmdline(data["cmd"]))
     assert ".optimizer/scripts/" in data["guarded"] and ".optimizer/terminator.lock" in data["guarded"]
     assert ".claude/settings.json" in data["guarded"] or cli_name == "copilot"
     assert "git push" in cmd

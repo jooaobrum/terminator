@@ -98,6 +98,26 @@ def guarded_paths(cfg: dict) -> list:
     return list(dict.fromkeys(list(cfg["protected_paths"]) + lock_listed()))
 
 
+def deny_paths(cfg: dict, root: Path = ROOT) -> list:
+    """guarded_paths for the sessions' deny rules, short enough for a command line (cmd.exe stops at 8191
+    characters): lock-listed files collapse into their highest folder that holds only lock-listed files and
+    nothing the loop writes. A folder that also holds the user's files keeps one rule per file."""
+    listed = set(lock_listed())
+
+    def all_ours(folder: str) -> bool:
+        if any(w.startswith(folder) or folder.startswith(w) for w in WRITTEN_BY_THE_LOOP):
+            return False
+        files = [f for f in (root / folder).rglob("*") if f.is_file() and "__pycache__" not in f.parts]
+        return bool(files) and all(f.relative_to(root).as_posix() in listed for f in files)
+
+    out = []
+    for p in guarded_paths(cfg):
+        parts = p.rstrip("/").split("/")
+        folder = next((f for f in ("/".join(parts[:k]) + "/" for k in range(1, len(parts))) if all_ours(f)), None)
+        out.append(folder or p)
+    return list(dict.fromkeys(out))
+
+
 def sha256_protected(cfg: dict, root: Path = ROOT) -> dict:
     """Hash every guarded file (relative path -> sha256)."""
     hashes = {}
