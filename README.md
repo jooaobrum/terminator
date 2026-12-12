@@ -20,10 +20,10 @@ has not run yet.
 
 | OS | CLI | stand-in CI (every push) | `smoke --real` (signed in) | one real round (signed in) |
 | --- | --- | --- | --- | --- |
-| Ubuntu | Claude Code CLI | [passed](https://github.com/jooaobrum/terminator/actions/runs/49004994559/job/150730365545) | | |
-| Ubuntu | GitHub Copilot CLI | [passed](https://github.com/jooaobrum/terminator/actions/runs/49004994559/job/150730365540) | | |
-| Windows (PowerShell) | Claude Code CLI | [passed](https://github.com/jooaobrum/terminator/actions/runs/49004994559/job/150730365587) | | |
-| Windows (PowerShell) | GitHub Copilot CLI | [passed](https://github.com/jooaobrum/terminator/actions/runs/49004994559/job/150730365639) | | |
+| Ubuntu | Claude Code CLI | [passed](https://github.com/jooaobrum/terminator/actions/runs/49013596801/job/150758398721) | | |
+| Ubuntu | GitHub Copilot CLI | [passed](https://github.com/jooaobrum/terminator/actions/runs/49013596801/job/150758398711) | | |
+| Windows (PowerShell) | Claude Code CLI | [passed](https://github.com/jooaobrum/terminator/actions/runs/49013596801/job/150758398785) | | |
+| Windows (PowerShell) | GitHub Copilot CLI | [passed](https://github.com/jooaobrum/terminator/actions/runs/49013596801/job/150758398712) | | |
 
 - **stand-in CI**: the whole loop (init, pilot, baseline, a round, guard, Ctrl+C) with scripted stand-ins for
   the two CLIs, on every push (`.github/workflows/ci.yml`).
