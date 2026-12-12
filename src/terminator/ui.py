@@ -237,9 +237,9 @@ def upgrade_done(result) -> None:
 
 def remove_done(result) -> None:
     if result.private and not result.private_deleted:
-        console.print(Text.assemble(("private folder kept: ", "grey70"), (show_path(result.private), "cyan")))
+        console.print(Text.assemble(("private folder kept: ", "grey70"), (show_path(result.private), "cyan")), soft_wrap=True)
     elif result.private_deleted:
-        console.print(Text.assemble(("private folder deleted: ", "grey70"), (show_path(result.private), "cyan")))
+        console.print(Text.assemble(("private folder deleted: ", "grey70"), (show_path(result.private), "cyan")), soft_wrap=True)
     console.print(Text.assemble((f"{OK} ", "green"), ("removed · git status shows only your own changes", "bold")))
     console.print(Text.assemble(("next: ", "grey70"), ("nothing needed", "bold")))
 

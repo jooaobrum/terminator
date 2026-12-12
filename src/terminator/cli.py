@@ -49,7 +49,7 @@ def cmd_init(args) -> int:
     root = require_root(Path.cwd())
     if args.relink:
         private = install.relink(root, args.relink)
-        ui.console.print(f"linked to {ui.show_path(private.path)}")
+        ui.console.print(f"linked to {ui.show_path(private.path)}", soft_wrap=True)
         return OK
     opts = install.InitOptions(cli=args.cli or "", strong_model=args.strong_model or "",
                                cheap_model=args.cheap_model or "", cases=args.cases or "", python=args.python or "",
@@ -231,7 +231,7 @@ def cmd_update(args) -> int:
     if sys.platform == "win32":
         log = home() / "update.log"
         update.start_detached(installer, log)
-        ui.console.print(f"update started with {installer.name}, finishing after exit - see {ui.show_path(log)}")
+        ui.console.print(f"update started with {installer.name}, finishing after exit - see {ui.show_path(log)}", soft_wrap=True)
         ui.console.print(ui.next_line("terminator version"))
         return OK
     ui.console.print(f"updating with {installer.name}: {' '.join(installer.command)}")
