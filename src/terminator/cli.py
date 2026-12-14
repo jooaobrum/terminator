@@ -4,18 +4,21 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Optional
 
 from terminator import __version__, ui
 from terminator.adapters import ADAPTERS, get
+from terminator.adapters.base import run_quiet
 from terminator.core import install
 from terminator.core import lock as lockmod
 from terminator.core import runlock, update, upgrade
 from terminator.core.errors import OK, PREREQUISITE, RUN_LOCK, UPDATE, USAGE, TerminatorError
 from terminator.core.project import (INSTALL_FIX, check_python, config_value, detect_cases, detect_run_command,
-                                     private_data_in_repo, run_script)
+                                     private_data_in_repo, run_script, script_output)
 from terminator.core.repo import find_root, home, read_repo_id, require_private, require_root
 
 
@@ -194,10 +197,27 @@ def _ask_model(question: str, adapter, default: str) -> str:
     return answer
 
 
-def cmd_doctor(_args) -> int:
+def _doctor_json(rows: list, root: Optional[Path] = None, private: Optional[Path] = None) -> int:
+    """`doctor --json`: the tool's rows, then the pinned doctor's rows when the project's Python can run it."""
+    rows = list(rows)
+    if root is not None and private is not None and all(r[0] == "ok" for r in rows):
+        code, out = script_output(root, private, ["doctor", "--json"])
+        try:
+            rows += [(r["status"], r["item"], r["detail"], r["fix"]) for r in json.loads(out.strip().splitlines()[-1])]
+        except (ValueError, IndexError, KeyError, TypeError):
+            rows.append(("fail", "pinned doctor", f"exit {code}, no JSON (upgrade the harness?)", "terminator upgrade"))
+    print(json.dumps([{"status": st, "item": it, "detail": de, "fix": fx} for st, it, de, fx in rows], indent=2))
+    return PREREQUISITE if any(r[0] == "fail" for r in rows) else OK
+
+
+def cmd_doctor(args) -> int:
     """Checks only the tool can make, then hands over to the repo's pinned doctor in the project's Python."""
+    as_json = getattr(args, "json", False)
     root = find_root(Path.cwd())
     if root is None:
+        if as_json:
+            return _doctor_json([("fail", "git repository", "not a git repository",
+                                  "git init && git add -A && git commit -m init")])
         ui.doctor("agent CLI", None, "not set up yet",
                   [("fail", "git repository", "not a git repository", "git init && git add -A && git commit -m init")],
                   "git init && git add -A && git commit -m init")
@@ -205,6 +225,9 @@ def cmd_doctor(_args) -> int:
     try:
         lock = lockmod.read(root)
     except TerminatorError as exc:
+        if as_json:
+            _doctor_json([("fail", "lock file", exc.message, exc.fix)])
+            return exc.code
         ui.doctor("agent CLI", root, "not set up yet", [("fail", "lock file", exc.message, exc.fix)], exc.fix)
         return exc.code
     if lock is None:
@@ -213,6 +236,8 @@ def cmd_doctor(_args) -> int:
             info = a.info()
             rows.append(("ok", a.label, info.version, "") if info.found else ("warn", a.label, "not installed", a.install_hint))
         rows.append(("fail", "harness", "not set up yet", "terminator init"))
+        if as_json:
+            return _doctor_json(rows)
         found = [a.label for a in ADAPTERS.values() if a.info().found]
         ui.doctor(found[0] if found else "agent CLI", root, "not set up yet", rows, "terminator init")
         return PREREQUISITE
@@ -234,11 +259,48 @@ def cmd_doctor(_args) -> int:
                      "set runtime.python in .optimizer/config.yaml (e.g. .venv/bin/python or uv run python)"))
     elif check.missing:
         rows.append(("fail", "Python packages", f"{check.executable} · missing {', '.join(check.missing)}", INSTALL_FIX))
+    if as_json:
+        return _doctor_json(rows, root, private.path if private else None)
     if private is not None and all(r[0] == "ok" for r in rows):
         return OK if run_script(root, private.path, ["doctor"]) == 0 else PREREQUISITE
     fails = [r for r in rows if r[0] == "fail"]
     ui.doctor(adapter.label, root, f"harness {lock.version}", rows, fails[0][3].split("   ")[0])
     return PREREQUISITE
+
+
+OPERATOR = ".optimizer/procedures/operator.md"
+NESTED = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")  # set inside a Claude Code session; the CLI refuses to nest
+
+
+def cmd_agent(args) -> int:
+    """Open the repo's agent CLI here, interactive, as the harness operator: it checks with `terminator doctor
+    --json`, fixes, asks the person, and runs the next step they choose (operator.md)."""
+    root = require_root(Path.cwd())
+    lock = lockmod.require(root)
+    adapter = ADAPTERS[lock.cli]
+    if not (root / OPERATOR).exists():
+        raise TerminatorError(f"this repo's harness ({lock.version}) has no {OPERATOR}", PREREQUISITE,
+                              fix="terminator upgrade")
+    exe = adapter.executable_path()
+    if not exe:
+        raise TerminatorError(f"{adapter.label} not found", PREREQUISITE, fix=adapter.install_hint)
+    if not _interactive():
+        raise TerminatorError("no TTY - the agent session needs a terminal", USAGE, fix="terminator doctor --json")
+    prompt = (f"You are the terminator operator for this repository. Read {OPERATOR} and follow it now: "
+              "start with `terminator doctor --json`.")
+    if getattr(args, "cmd", None) == "setup":
+        prompt += " The person wants the setup done: fix every failing check."
+    if getattr(args, "eval", None):
+        prompt += f" The eval is in {args.eval}."
+    if getattr(args, "dataset", None):
+        prompt += f" The dataset is {args.dataset}."
+    ui.agent_opening(adapter.label, root, lock.version)
+    _, help_text = run_quiet([exe, "--help"])
+    env = {k: v for k, v in os.environ.items() if k not in NESTED}
+    try:
+        return subprocess.call(adapter.operator_command(exe, prompt, help_text), cwd=root, env=env)
+    except OSError as exc:
+        raise TerminatorError(f"could not start {exe}: {exc}", PREREQUISITE, fix=adapter.install_hint) from None
 
 
 LOCKED = {"run", "baseline", "pilot", "rehash"}  # these write the ledger and the worktrees: one at a time (criterion 27)
@@ -369,12 +431,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--relink", metavar="ID", help="use this existing private folder (default: this repo's own, else a new one)")
     p.set_defaults(func=cmd_init)
 
-    sub.add_parser("doctor", help="check everything, with the fix for each problem").set_defaults(func=cmd_doctor)
+    p = sub.add_parser("doctor", help="check everything, with the fix for each problem")
+    p.add_argument("--json", action="store_true", help="the checks as one JSON list (what the agent session reads)")
+    p.set_defaults(func=cmd_doctor)
 
-    p = sub.add_parser("setup", help="the agent CLI wires your eval, dataset and judges")
+    sub.add_parser("agent", help="open your agent CLI here as the harness operator: it checks, fixes, asks, runs"
+                   ).set_defaults(func=cmd_agent)
+    p = sub.add_parser("setup", help="the same session, told to fix every failing check first")
     p.add_argument("--eval", help="where your eval code is")
     p.add_argument("--dataset", help="where your dataset is")
-    p.set_defaults(func=cmd_loop)
+    p.set_defaults(func=cmd_agent)
     p = sub.add_parser("architecture", help="the agent CLI writes the architecture document")
     p.add_argument("--docs", help="where your design docs are")
     p.set_defaults(func=cmd_loop)
@@ -420,16 +486,26 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _set_up_here() -> bool:
+    root = find_root(Path.cwd())
+    try:
+        return root is not None and lockmod.read(root) is not None
+    except TerminatorError:
+        return False
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
     parser = build_parser()
     args = parser.parse_args(argv)
-    if not getattr(args, "func", None):
-        parser.print_help()
-        return OK
     try:
+        if not getattr(args, "func", None):
+            if _interactive() and _set_up_here():  # bare `terminator` in a set-up repo: into the harness
+                return cmd_agent(args)
+            parser.print_help()
+            return OK
         return args.func(args)
     except TerminatorError as exc:
         ui.error(exc)

@@ -74,7 +74,7 @@ The steps are the same on both systems; only the prompt differs.
 ```powershell
 cd C:\src\shop-agent
 terminator init          # questions by selection: CLI, models, your agent's entry point, cases file
-terminator setup         # your agent CLI wires the eval, judges and architecture doc with you
+terminator setup         # your agent CLI opens here: it fixes every red check with you, then asks what to run
 terminator doctor        # every check green, with the fix for each red one
 terminator pilot         # 2-3 cases, one round, in a throwaway clone
 terminator baseline      # 2 runs per case, labels, splits, frozen test set
@@ -96,6 +96,12 @@ terminator run           # and in another terminal: terminator watch
 terminator final
 ```
 
+**Or stay inside the harness.** `terminator` with no command (or `terminator agent`) opens your agent CLI in
+the repo as the harness operator. It runs `terminator doctor --json`, fixes what it can (`runtime.python`,
+the adapter, the architecture document), asks you when a choice is yours, and once every check is green asks
+which step to run (pilot, baseline, run, status). You answer in the session; leave it with `/exit`. It never
+changes your eval, dataset or agent code without asking, and it cannot push.
+
 Every command ends with one `next:` line. The project's own Python runs the harness scripts, your agent and
 your judges (`runtime.python` in `.optimizer/config.yaml`); it needs `pyyaml`, `mlflow`, `rich` and
 `questionary`, and `doctor` prints the install line if one is missing.
@@ -106,8 +112,9 @@ your judges (`runtime.python` in `.optimizer/config.yaml`); it needs `pyyaml`, `
 | --- | --- | --- |
 | `terminator version` | tool version, Python, OS, the agent CLIs found and signed in, this repo's harness version (`upgrade available` when it differs) | 0 |
 | `terminator init` | writes the harness into this repo (`--yes --cli claude\|copilot` with no prompts; `--strong-model`, `--cheap-model`, `--run-cmd`, `--cases`, `--python`, `--env-setup`, `--adopt`, `--force`, `--relink <id>`). In a clone of a repo whose harness is committed, it only links this clone to a private folder (its own; a new clone needs its own `terminator baseline`). After `remove`, it reuses the private folder and its frozen test set | 0, 2 conflict, 3 not a git repo or CLI not installed |
-| `terminator doctor` | every check, each problem with a one-line fix | 0 all ok, 3 any failure |
-| `terminator setup` | opens your agent CLI to wire the eval, dataset and judges (`--eval`, `--dataset`) | 0, 1 |
+| `terminator doctor` | every check, each problem with a one-line fix (`--json`: one JSON list, what the agent session reads) | 0 all ok, 3 any failure |
+| `terminator` / `terminator agent` | opens your agent CLI in this repo as the harness operator: checks, fixes, asks you, runs the step you choose | the session's own, 2 no terminal, 3 CLI not found |
+| `terminator setup` | the same session, told to fix every failing check first (`--eval`, `--dataset` as hints) | as `agent` |
 | `terminator architecture` | opens your agent CLI to write `.optimizer/architecture.md` (`--docs`) | 0, 1 |
 | `terminator smoke` | checks your agent CLI in a throwaway folder; `--real` also checks the 8 agents, push blocking and your CLI settings | 0, 1 names the check |
 | `terminator pilot` | 2-3 cases and one round in a throwaway clone, with a report (`--ids`, `--force`, `--auto`) | 0, 1, 4, 5 |

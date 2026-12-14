@@ -110,6 +110,18 @@ def script_env(private_dir: Path) -> dict[str, str]:
 STOP_GRACE_S = 30
 
 
+def script_output(root: Path, private_dir: Path, args: list[str]) -> tuple[int, str]:
+    """Run the pinned `.optimizer/scripts/cli.py` and keep its stdout (for `doctor --json`)."""
+    setting = config_value(root, "runtime", "python") or "python"
+    cmd = [*python_argv(setting), str(Path(".optimizer") / "scripts" / "cli.py"), *args]
+    try:
+        done = subprocess.run(cmd, cwd=root, env=script_env(private_dir), stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return 3, str(exc)
+    return done.returncode, done.stdout
+
+
 def run_script(root: Path, private_dir: Path, args: list[str]) -> int:
     """Start the repo's pinned `.optimizer/scripts/cli.py` with the project's Python, terminal attached."""
     setting = config_value(root, "runtime", "python") or "python"

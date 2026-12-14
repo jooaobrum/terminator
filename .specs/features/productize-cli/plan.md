@@ -338,6 +338,9 @@ What is claimed is what ran.
 49. The owner SHALL run one full real round per combination (4 in total) on a sample agent and attach the ledger and `watch` output to issue #1. This is owner-run and gates the README's "supported" column, not the merge
 50. The owner SHALL do a timed walkthrough from a fresh machine to a recorded baseline, following only the README, on Windows and Ubuntu, with ≤ 15 minutes as the target. This is owner-run and recorded on issue #1
 66. WHEN the work is delivered THEN the images in `docs/ui/` SHALL be replaced with captures from real runs on Windows and Ubuntu; captures needing a signed-in CLI are owner-run, as in criterion 49
+67. WHEN `terminator` runs with no command in a set-up repo from a terminal, or as `terminator agent` / `terminator setup` THEN it SHALL open the repo's agent CLI interactively in the repo root with the shipped `.optimizer/procedures/operator.md` as its first instruction (check with `terminator doctor --json`, fix, ask the person, and when nothing fails ask which step to run), with `git push` denied where the CLI version offers it, and SHALL return the session's exit code (owner request after delivery: "stay inside the harness")
+68. WHEN `terminator doctor --json` runs THEN it SHALL print one JSON list of `{status, item, detail, fix}`: the tool's own rows, then the pinned doctor's rows when the project's Python can run it; exit 0 when nothing fails, else 3
+69. WHEN a loop command is started from inside an interactive Claude Code session THEN its agent sessions SHALL start without the variables that mark a nested session
 
 ## Out of scope
 

@@ -48,6 +48,8 @@ class Adapter:
     merged_json: tuple[MergedJson, ...] = field(default_factory=tuple)
     signed_in_probe: Callable[[str], Optional[bool]] = lambda exe: None
     model_choices: tuple[str, ...] = ()  # offered by selection in `init`; ids that vary by account are typed
+    # (exe, prompt, help text) -> the interactive session `terminator agent` opens; options the version lacks are skipped
+    operator_command: Callable[[str, str, str], list[str]] = lambda exe, prompt, help_text: [exe, prompt]
 
     def executable_path(self) -> Optional[str]:
         return shutil.which(os.environ.get(self.executable_env, self.executable))

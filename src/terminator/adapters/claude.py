@@ -46,6 +46,12 @@ def signed_in(exe: str) -> Optional[bool]:
     return value if isinstance(value, bool) else None
 
 
+def operator_command(exe: str, prompt: str, help_text: str) -> list[str]:
+    """Interactive, the person at the keyboard answers the CLI's own permission prompts; pushes stay denied.
+    The prompt goes first: --disallowedTools takes every value after it."""
+    return [exe, prompt, *(["--disallowedTools", "Bash(git push:*)"] if "--disallowedTools" in help_text else [])]
+
+
 CLAUDE = Adapter(
     name="claude",
     label="Claude Code CLI",
@@ -59,4 +65,5 @@ CLAUDE = Adapter(
     merged_json=(MergedJson(SETTINGS, add_stop_hook, strip_stop_hook, "stop hook"),),
     signed_in_probe=signed_in,
     model_choices=("opus", "sonnet", "haiku"),
+    operator_command=operator_command,
 )

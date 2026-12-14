@@ -25,6 +25,11 @@ def signed_in(_exe: str) -> Optional[bool]:
     return True if data.get("logged_in_users") or data.get("last_logged_in_user") else None
 
 
+def operator_command(exe: str, prompt: str, help_text: str) -> list[str]:
+    """`-i`: start interactive with this first prompt; pushes stay denied."""
+    return [exe, "-i", prompt, *(["--deny-tool", "shell(git push)"] if "--deny-tool" in help_text else [])]
+
+
 COPILOT = Adapter(
     name="copilot",
     label="GitHub Copilot CLI",
@@ -36,4 +41,5 @@ COPILOT = Adapter(
     default_models=("", ""),  # Copilot model ids vary by account: init asks, doctor flags the placeholders
     install_hint="npm install -g @github/copilot   (then run `copilot` once and /login)",
     signed_in_probe=signed_in,
+    operator_command=operator_command,
 )

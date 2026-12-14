@@ -216,7 +216,11 @@ def cmd_home(_args) -> int:
     return 0
 
 
-def cmd_doctor(_args) -> int:
+def cmd_doctor(args) -> int:
+    if getattr(args, "json", False):  # for `terminator setup`: the rows, no screen
+        results = checks()
+        print(json.dumps([{"status": st, "item": it, "detail": de, "fix": fx} for st, it, de, fx in results]))
+        return 1 if any(r[0] == FAIL for r in results) else 0
     console.print(banner("doctor"))
     results = checks()
     show_checks(results)
@@ -414,7 +418,7 @@ def print_next(step: str) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="terminator", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd")
-    sub.add_parser("doctor", help="check everything, with fixes")
+    p = sub.add_parser("doctor", help="check everything, with fixes"); p.add_argument("--json", action="store_true")
     p = sub.add_parser("setup", help="the agent CLI wires your eval, dataset and judges")
     p.add_argument("--eval", help="where your eval code is"); p.add_argument("--dataset", help="where your dataset is")
     p = sub.add_parser("architecture", help="the agent CLI writes the architecture document"); p.add_argument("--docs")

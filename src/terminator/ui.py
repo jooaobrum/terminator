@@ -173,7 +173,7 @@ def init_done(result) -> None:
     console.print(Text.assemble((f"{OK} ", "green"), ("nothing changed outside this repo and that folder", "bold")))
     console.print()
     steps = [
-        ("terminator setup", "the agent CLI wires your eval, judges and architecture doc"),
+        ("terminator setup", "your agent CLI opens here: it fixes every red check, then asks what to run"),
         ("terminator doctor", "every check green, with a fix for each red one"),
         ("terminator pilot", "2-3 cases, one round, in a throwaway clone"),
         ("terminator baseline", "labels, splits, frozen test set"),
@@ -341,6 +341,12 @@ def banner(label: str, repo: Optional[Path], run: str, command: str) -> Panel:
     grid.add_column()
     grid.add_row(logo(), info)
     return Panel(grid, border_style="cyan")
+
+
+def agent_opening(label: str, repo: Path, harness: str) -> None:
+    console.print(banner(label, repo, f"harness {harness}", "agent"))
+    console.print(Text(f"opening {label} as the harness operator: it checks, fixes what it can, asks you, and runs "
+                       "the step you choose · leave it with /exit", style="grey70"))
 
 
 # --- doctor before the project's Python can take over (screen 04 layout) ------------------------------------

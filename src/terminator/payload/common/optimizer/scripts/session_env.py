@@ -19,6 +19,8 @@ MARK = "@@terminator-env@@"
 STRIPPED = ("GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK", "GIT_ASKPASS", "SSH_ASKPASS", "GH_ENTERPRISE_TOKEN",
             "GITHUB_ENTERPRISE_TOKEN")
 BLOCKED_PUSH = "invalid-push://terminator-blocks-push/"
+# Set by an interactive Claude Code session: a run started from `terminator agent` must not look nested to the CLI.
+NESTED = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")
 
 
 class EnvSetupFailed(Exception):
@@ -67,7 +69,7 @@ def session_env(keep_auth=None) -> dict:
     step = ((load_config().get("runtime") or {}).get("env_setup") or "").strip()
     if step:
         env = run_env_setup(step, env)
-    for name in STRIPPED:
+    for name in STRIPPED + NESTED:
         env.pop(name, None)
     if keep_auth:
         keep_auth(original, env)
