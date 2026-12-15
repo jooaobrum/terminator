@@ -108,6 +108,7 @@ def script_env(private_dir: Path) -> dict[str, str]:
 
 
 STOP_GRACE_S = 30
+SCRIPT_OUTPUT_TIMEOUT_S = 600  # doctor --json: the adapter's load_cases runs inside
 
 
 def script_output(root: Path, private_dir: Path, args: list[str]) -> tuple[int, str]:
@@ -116,8 +117,8 @@ def script_output(root: Path, private_dir: Path, args: list[str]) -> tuple[int, 
     cmd = [*python_argv(setting), str(Path(".optimizer") / "scripts" / "cli.py"), *args]
     try:
         done = subprocess.run(cmd, cwd=root, env=script_env(private_dir), stdin=subprocess.DEVNULL, capture_output=True,
-                              text=True, encoding="utf-8", errors="replace")
-    except OSError as exc:
+                              text=True, encoding="utf-8", errors="replace", timeout=SCRIPT_OUTPUT_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired) as exc:
         return 3, str(exc)
     return done.returncode, done.stdout
 

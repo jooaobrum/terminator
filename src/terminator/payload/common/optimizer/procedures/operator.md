@@ -35,7 +35,10 @@ again and say what turned green. Stop and ask when a fix needs a decision (secti
    `.github/agents/`) change only the model names the person chose. Add each helper file you write under
    `.optimizer/` to `protected_paths` in the config.
 3. Never run `git push`, never open the private folder of the harness (`terminator doctor` names it), never run
-   `terminator rehash`, `terminator remove` or `terminator upgrade --force` for the person.
+   `terminator rehash`, `terminator remove` or `terminator upgrade --force` for the person. Do not run `terminator`,
+   `terminator agent`, `terminator setup`, `terminator architecture`, `terminator watch` or `terminator final`
+   yourself: they need the person's terminal. When a `fix` line names `terminator setup` or
+   `terminator architecture`, do that work with the procedures in section 2 instead.
 4. Write what you found and did to `.optimizer/setup_report.md` (append a dated section): file paths, the field
    mapping and parity tables, excluded cases and why, what is left.
 
@@ -55,11 +58,11 @@ Say so plainly ("all checks green"), list any `warn` left, and ask what to run n
 | Baseline | `terminator baseline` | minutes to an hour |
 | Rounds | `terminator run --yes` | hours |
 | Where it stands | `terminator status --json` | seconds |
-| Final test | `terminator final` | minutes |
+| Final test | the person runs `terminator final` in a terminal of their own (it refuses a session without one) | minutes |
 
 - Commands you start have no keyboard: keep `--auto` / `--yes` as above. The person who wants to approve each
   proposal runs `terminator pilot` or `terminator run` in a terminal of their own instead.
-- Run only the step the person chose. `pilot`, `baseline`, `run` and `final` start their own agent sessions and can
+- Run only the step the person chose. `pilot`, `baseline` and `run` start their own agent sessions and can
   take long: start them in the background when your CLI can (and say so), otherwise run them in the foreground with
   the longest timeout you have. Never start a second one while one runs: they share one run lock (exit 5).
 - While one runs, or when the person asks, run `terminator status --json` and say the round, the best candidate and

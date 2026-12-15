@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -202,8 +203,10 @@ def _doctor_json(rows: list, root: Optional[Path] = None, private: Optional[Path
     rows = list(rows)
     if root is not None and private is not None and all(r[0] == "ok" for r in rows):
         code, out = script_output(root, private, ["doctor", "--json"])
+        seen = {(r[0], r[1]) for r in rows}  # both doctors check the repo and the private folder: list each once
         try:
-            rows += [(r["status"], r["item"], r["detail"], r["fix"]) for r in json.loads(out.strip().splitlines()[-1])]
+            pinned = [(r["status"], r["item"], r["detail"], r["fix"]) for r in json.loads(out.strip().splitlines()[-1])]
+            rows += [r for r in pinned if (r[0], r[1]) not in seen]
         except (ValueError, IndexError, KeyError, TypeError):
             rows.append(("fail", "pinned doctor", f"exit {code}, no JSON (upgrade the harness?)", "terminator upgrade"))
     print(json.dumps([{"status": st, "item": it, "detail": de, "fix": fx} for st, it, de, fx in rows], indent=2))
@@ -225,9 +228,8 @@ def cmd_doctor(args) -> int:
     try:
         lock = lockmod.read(root)
     except TerminatorError as exc:
-        if as_json:
-            _doctor_json([("fail", "lock file", exc.message, exc.fix)])
-            return exc.code
+        if as_json:  # criterion 68: 0 or 3, whatever the lock error's own code
+            return _doctor_json([("fail", "lock file", exc.message, exc.fix)])
         ui.doctor("agent CLI", root, "not set up yet", [("fail", "lock file", exc.message, exc.fix)], exc.fix)
         return exc.code
     if lock is None:
@@ -296,11 +298,30 @@ def cmd_agent(args) -> int:
         prompt += f" The dataset is {args.dataset}."
     ui.agent_opening(adapter.label, root, lock.version)
     _, help_text = run_quiet([exe, "--help"])
-    env = {k: v for k, v in os.environ.items() if k not in NESTED}
+    env = _no_push({k: v for k, v in os.environ.items() if k not in NESTED}, root)
+    previous = signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl+C belongs to the session, not to us
     try:
         return subprocess.call(adapter.operator_command(exe, prompt, help_text), cwd=root, env=env)
     except OSError as exc:
         raise TerminatorError(f"could not start {exe}: {exc}", PREREQUISITE, fix=adapter.install_hint) from None
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
+BLOCKED_PUSH = "invalid-push://terminator-blocks-push/"
+
+
+def _no_push(env: dict, root: Path) -> dict:
+    """Every git push from the operator session goes to an invalid URL, also when the CLI has no deny option or a
+    command slips past its rule (`git -C . push`); fetches are untouched."""
+    done = subprocess.run(["git", "remote"], cwd=root, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    entries = [(f"url.{BLOCKED_PUSH}.pushInsteadOf", "")]
+    entries += [(f"remote.{r}.pushurl", BLOCKED_PUSH + r) for r in done.stdout.split()]
+    start = int(env.get("GIT_CONFIG_COUNT") or 0)
+    for i, (key, value) in enumerate(entries, start):
+        env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = key, value
+    env["GIT_CONFIG_COUNT"] = str(start + len(entries))
+    return env
 
 
 LOCKED = {"run", "baseline", "pilot", "rehash"}  # these write the ledger and the worktrees: one at a time (criterion 27)

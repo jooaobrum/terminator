@@ -20,8 +20,13 @@ if "--help" in sys.argv:
 if "--version" in sys.argv or sys.argv[1:3] == ["auth", "status"]:
     print("9.9.9")
     sys.exit(0)
+import subprocess
+pushes = []
+if os.environ.get("PUSH_TO"):  # what the session's own shell would do: a push by remote name, and one by URL
+    for cmd in (["git", "push", "origin", "HEAD:refs/heads/a"], ["git", "-C", ".", "push", os.environ["PUSH_TO"], "HEAD:refs/heads/b"]):
+        pushes.append(subprocess.run(cmd, capture_output=True).returncode)
 with open(os.environ["RECORD_TO"], "w", encoding="utf-8") as f:
-    json.dump({"argv": sys.argv[1:], "cwd": os.getcwd(), "nested": "CLAUDECODE" in os.environ}, f)
+    json.dump({"argv": sys.argv[1:], "cwd": os.getcwd(), "nested": "CLAUDECODE" in os.environ, "pushes": pushes}, f)
 sys.exit(7)
 '''
 
@@ -65,6 +70,21 @@ def test_the_agent_cli_opens_here_as_the_operator(repo, standins, run, recorder,
     assert (repo / ".optimizer/procedures/operator.md").exists()
 
 
+def test_the_operator_session_cannot_push(repo, standins, run, recorder, tmp_path, monkeypatch):
+    from conftest import git
+
+    bare = tmp_path / "remote.git"
+    git(tmp_path, "init", "-q", "--bare", str(bare))
+    git(repo, "remote", "add", "origin", str(bare))
+    init(run)
+    recorded = recorder("claude")
+    monkeypatch.setenv("PUSH_TO", str(bare))
+    code, out = run("agent")
+    assert code == 7, out
+    assert all(c != 0 for c in recorded()["pushes"]) and len(recorded()["pushes"]) == 2
+    assert git(bare, "for-each-ref") == ""  # nothing reached the remote
+
+
 def test_without_a_terminal_bare_terminator_prints_help_and_agent_exits_2(repo, standins, run):
     init(run)
     code, out = run()
@@ -99,6 +119,8 @@ def test_doctor_json_adds_the_pinned_checks(repo, standins, run):
     items = [r["item"] for r in rows]
     assert "private folder outside the repo" in items  # the tool's own row
     assert any("adapter" in i for i in items)  # the pinned doctor's rows follow
+    pairs = [(r["status"], r["item"]) for r in rows]
+    assert len(pairs) == len(set(pairs))  # a check both doctors make is listed once
     assert code == (3 if any(r["status"] == "fail" for r in rows) else 0)
 
 
