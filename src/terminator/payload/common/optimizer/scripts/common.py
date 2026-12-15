@@ -210,6 +210,20 @@ def progress_line(done: int, total: int, started: float, width: int = 32) -> str
     return plain(f"  running  {'█' * filled}{'░' * (width - filled)}  {done}/{total} runs \u00b7 {minutes} min")
 
 
+def restore_withheld_env(cfg: dict) -> None:
+    """In an agent session the secrets of your shell were held back (session_env.py): your agent and judges get
+    them again here, without the session ever holding them. Variables already set win."""
+    if os.environ.get("OPTIMIZER_SESSION") != "1":
+        return
+    path = private_dir(cfg) / "withheld-env.json"
+    try:
+        values = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    for name, value in values.items():
+        os.environ.setdefault(name, value)
+
+
 def run_cases(cfg: dict, jobs: list, progress: bool = False) -> list:
     """Run (candidate_id, agent_root, case, run_idx) jobs in parallel through adapter.run_case.
 
@@ -217,6 +231,7 @@ def run_cases(cfg: dict, jobs: list, progress: bool = False) -> list:
     Exceptions are retried with exponential backoff. A case that still errors is counted
     as a failure (passed=False) with the error recorded, never dropped.
     """
+    restore_withheld_env(cfg)
     sys.path.insert(0, str(OPT))
     import adapter  # the user's adapter, protected from the optimizer
 

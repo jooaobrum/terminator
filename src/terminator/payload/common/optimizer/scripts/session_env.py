@@ -3,24 +3,61 @@
 - `env_setup` (config `runtime.env_setup`): run before each session in the user's shell with their profile
   loaded (`bash -i -c` on Linux and macOS; `powershell -NoLogo -Command`, or `pwsh` when only that is found,
   on Windows), and the environment it leaves is the session's. A non-zero exit stops the run (exit 3).
+- Secrets in your shell (names with TOKEN, SECRET, PASSWORD, API_KEY, CREDENTIAL, ...) do not reach the agent CLI:
+  only its own sign-in (`keep_auth`) and the names in config `runtime.pass_env`. Your eval still gets them: they
+  are saved to the private folder (`withheld-env.json`) and `run_cases` puts them back for your agent and judges.
+- The variables of the agent CLI this command was started from (Claude Code, Copilot CLI) are removed: the
+  session is a new process, not a child of that one.
 - Git and GitHub credentials are removed and a per-session git config (GIT_CONFIG_COUNT) empties
   credential.helper and points every push at an invalid URL: no session can push (Must never).
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 
-from common import ROOT, load_config
+from common import ROOT, load_config, private_dir
 
 PREREQUISITE = 3  # exit code (door 7)
 MARK = "@@terminator-env@@"
 STRIPPED = ("GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK", "GIT_ASKPASS", "SSH_ASKPASS", "GH_ENTERPRISE_TOKEN",
             "GITHUB_ENTERPRISE_TOKEN")
 BLOCKED_PUSH = "invalid-push://terminator-blocks-push/"
-# Set by an interactive Claude Code session: a run started from `terminator agent` must not look nested to the CLI.
-NESTED = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")
+# Set for its own processes by the agent CLI a command was started from (a run started from inside a Claude Code or
+# Copilot CLI session, or from `terminator agent`): the session must not look like that process's child.
+NESTED = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "COPILOT_LOADER_PID", "COPILOT_SUPERVISED",
+          "COPILOT_RESTART_SUPERVISOR", "COPILOT_RESTART_SUPERVISOR_DIST_DIR", "COPILOT_CLI_RUN_AS_NODE",
+          "COPILOT_CONNECTION_TOKEN", "COPILOT_AGENT_SESSION_ID", "COPILOT_RUN_APP", "COPILOT_DETACHED_SESSION",
+          "COPILOT_DETACHED_PARENT_SESSION_ID", "COPILOT_DETACHED_PARENT_ENGAGEMENT_ID", "COPILOT_OSC7577_OWNER_PID",
+          "COPILOT_CLI_DIST_DIR", "COPILOT_CLI_RESOLVED_DIST_DIR")
+SECRET = re.compile(r"TOKEN|SECRET|PASSW|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL|_AUTH\b|^AUTH|COOKIE|SESSION_?KEY|"
+                    r"CONNECTION_?STRING|_PAT\b|DSN\b|_KEY\b", re.IGNORECASE)
+WITHHELD = "withheld-env.json"
+
+
+def is_secret(name: str) -> bool:
+    return bool(SECRET.search(name))
+
+
+def withhold(env: dict, keep: set) -> dict:
+    """Take the secret-looking variables out of `env` (but `keep`); return them."""
+    out = {k: v for k, v in env.items() if is_secret(k) and k not in keep}
+    for name in out:
+        del env[name]
+    return out
+
+
+def save_withheld(values: dict) -> None:
+    """For the eval: the session's shell runs eval.py, which puts these back for your agent (common.run_cases)."""
+    path = private_dir(load_config()) / WITHHELD
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(values), encoding="utf-8")
+    if os.name != "nt":
+        tmp.chmod(0o600)
+    os.replace(tmp, path)
 
 
 class EnvSetupFailed(Exception):
@@ -66,12 +103,16 @@ def session_env(keep_auth=None) -> dict:
     """The env for one session. `keep_auth(original, env)` lets the CLI's runtime keep its own sign-in."""
     original = dict(os.environ)
     env = dict(original)
-    step = ((load_config().get("runtime") or {}).get("env_setup") or "").strip()
+    runtime = load_config().get("runtime") or {}
+    step = (runtime.get("env_setup") or "").strip()
     if step:
         env = run_env_setup(step, env)
+        original = {**original, **env}  # what env_setup set counts as yours too (a key it exports reaches the eval)
     for name in STRIPPED + NESTED:
         env.pop(name, None)
+    withheld = withhold(env, set(runtime.get("pass_env") or []))
     if keep_auth:
         keep_auth(original, env)
+    save_withheld({k: v for k, v in withheld.items() if k not in env})
     env.update(git_config(env), GIT_TERMINAL_PROMPT="0", OPTIMIZER_SESSION="1", PYTHONUTF8="1")
     return env

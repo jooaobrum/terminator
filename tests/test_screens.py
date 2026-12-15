@@ -180,7 +180,7 @@ def tool_screen(text: str, repo: Path, home: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
-def test_tool_screens_snapshots(repo, home, standins, run, cli, monkeypatch):
+def test_tool_screens_snapshots(repo, home, standins, run, cli, monkeypatch, no_secrets):
     monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "stand-in")  # Copilot's sign-in reads as "signed in" on every machine
     code, out = run("version")
     assert code == 0

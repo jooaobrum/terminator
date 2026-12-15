@@ -14,6 +14,7 @@
 │ ✓ working tree committed  clean  │
 │ ✓ GitHub Copilot CLI  GitHub Copilot CLI 1.0.125.  │
 │ ✓ signed in  │
+│ ✓ secrets kept from agent sessions  none in this shell  │
 │ ✓ agents in .github/agents  8 of 8  │
 │ ✗ models set in the agent files  analyzer.md, builder.md, goal-tree.md, optimizer.md, rationaliz… │
 │  → replace STRONG_MODEL_ID <path> CHEAP_MODEL_ID in .github/agents (ids: <path> in copilot)  │

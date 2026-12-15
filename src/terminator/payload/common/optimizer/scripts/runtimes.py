@@ -93,7 +93,10 @@ class Claude:
 
     @staticmethod
     def keep_auth(original: dict, env: dict) -> None:
-        """Claude signs in with its own login or ANTHROPIC_API_KEY: no git or GitHub credential to keep."""
+        """Claude signs in with its own login, or with one of these: it keeps them (no git or GitHub credential)."""
+        for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"):
+            if original.get(name):
+                env[name] = original[name]
 
     @staticmethod
     def deny_read(secret: Path) -> list:
@@ -182,10 +185,9 @@ class Copilot:
     def keep_auth(original: dict, env: dict) -> None:
         """Copilot also signs in with GH_TOKEN / GITHUB_TOKEN, which the session env removes (git and gh read them).
         It gets the token under its own name, which git and gh do not read."""
-        if not env.get("COPILOT_GITHUB_TOKEN"):
-            token = original.get("GH_TOKEN") or original.get("GITHUB_TOKEN")
-            if token:
-                env["COPILOT_GITHUB_TOKEN"] = token
+        token = original.get("COPILOT_GITHUB_TOKEN") or original.get("GH_TOKEN") or original.get("GITHUB_TOKEN")
+        if token:
+            env["COPILOT_GITHUB_TOKEN"] = token
 
     @staticmethod
     def deny_read(secret: Path) -> list:

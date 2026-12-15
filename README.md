@@ -130,6 +130,12 @@ terminator run --yes          # rounds
 terminator status --json      # progress
 ```
 
+The agent sessions these commands start do not inherit your shell's secrets. Every variable named like a
+token, key, secret or password is held back, except the agent CLI's own sign-in and the names you list in
+`runtime.pass_env` in `.optimizer/config.yaml`. The variables of the Claude Code or Copilot session you started
+them from are dropped too. Your eval still gets its keys: the harness keeps the held-back ones in the private
+folder and puts them back only for your agent and judges. `terminator doctor` shows how many it holds back.
+
 `terminator` / `terminator agent` cannot open a session from inside one: the session's shell has no terminal
 (exit 2).
 

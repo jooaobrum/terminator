@@ -158,3 +158,47 @@ def test_an_older_harness_keeps_its_setup_and_bare_terminator_says_upgrade(repo,
     assert "upgrade available" in " ".join(out.split())
     code, out = run("agent")
     assert code == 3
+
+
+def set_pass_env(repo, names: list) -> None:
+    cfg = repo / ".optimizer/config.yaml"
+    cfg.write_text(cfg.read_text(encoding="utf-8").replace("  pass_env: []", f"  pass_env: {json.dumps(names)}"),
+                   encoding="utf-8")
+
+
+@pytest.mark.parametrize("cli_name", ["claude", "copilot"])
+def test_agent_sessions_get_no_secrets_but_the_eval_does(repo, standins, run, cli_name):
+    from conftest import git
+    from terminator.core.repo import require_private
+    from test_loop import pinned
+
+    init(run, cli_name)
+    set_pass_env(repo, ["AGENT_NEEDS_TOKEN"])
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "harness")
+    shell = {"OPENAI_API_KEY": "sk-eval", "HF_TOKEN": "hf-x", "DB_PASSWORD": "pw", "AGENT_NEEDS_TOKEN": "keep",
+             "ANTHROPIC_API_KEY": "claude-sign-in", "COPILOT_GITHUB_TOKEN": "copilot-sign-in",
+             "COPILOT_LOADER_PID": "123", "COPILOT_AGENT_SESSION_ID": "s1", "CLAUDECODE": "1", "MY_SETTING": "plain"}
+    env = session_env_of(repo, shell)
+    for name in ("OPENAI_API_KEY", "HF_TOKEN", "DB_PASSWORD", "COPILOT_LOADER_PID", "COPILOT_AGENT_SESSION_ID",
+                 "CLAUDECODE"):
+        assert name not in env, name
+    assert env["AGENT_NEEDS_TOKEN"] == "keep" and env["MY_SETTING"] == "plain"
+    own = {"claude": "ANTHROPIC_API_KEY", "copilot": "COPILOT_GITHUB_TOKEN"}[cli_name]
+    assert env[own] == shell[own]  # the CLI keeps its own sign-in
+    saved = json.loads((require_private(repo).path / "withheld-env.json").read_text(encoding="utf-8"))
+    assert saved["OPENAI_API_KEY"] == "sk-eval" and own not in saved and "AGENT_NEEDS_TOKEN" not in saved
+    # In the session's shell, eval.py's run_cases puts them back for the agent and its judges.
+    session = {k: v for k, v in env.items() if k != "OPENAI_API_KEY"}
+    p = pinned(repo, "import os; from common import load_config, restore_withheld_env\n"
+                     "restore_withheld_env(load_config()); print(os.environ.get('OPENAI_API_KEY'))", session)
+    assert p.stdout.strip() == "sk-eval", p.stderr
+
+
+def test_doctor_counts_the_secrets_kept_from_sessions(repo, standins, run, monkeypatch, no_secrets):
+    init(run)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-sign-in")  # the CLI's own: it stays in the session
+    code, out = run("doctor", "--json")
+    row = next(r for r in json.loads(out) if r["item"] == "secrets kept from agent sessions")
+    assert row["status"] == "ok" and row["detail"].startswith("1 (OPENAI_API_KEY)")

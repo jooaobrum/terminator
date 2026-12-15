@@ -95,6 +95,16 @@ def checks() -> list:
             add(FAIL, "signed in", "not signed in", SPEC["sign_in_fix"])
         else:
             add(WARN, "signed in", "could not tell without starting a session", "terminator smoke")
+    from session_env import is_secret  # noqa: E402 - doctor only
+    try:
+        passed = set((load_config().get("runtime") or {}).get("pass_env") or [])
+    except Exception:  # config.yaml has its own row below
+        passed = set()
+    own = {}
+    RT.keep_auth(dict(os.environ), own)  # the CLI's own sign-in stays in the session
+    held = sorted(n for n in os.environ if is_secret(n) and n not in passed and n not in own)
+    add(OK, "secrets kept from agent sessions", (f"{len(held)} ({', '.join(held[:4])}{', ...' if len(held) > 4 else ''})"
+        " - your eval still gets them") if held else "none in this shell")
 
     # Harness files of this edition
     agent_dir = AGENTS_DIR
@@ -235,7 +245,8 @@ def open_agent(prompt: str) -> int:
         return 1
     console.print(Text(f"Opening {LABEL} with:\n  {prompt}\n", style="grey70"))
     # Started from inside a Claude Code session (terminator agent): the CLI refuses a session that looks nested.
-    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
+    from session_env import NESTED  # noqa: E402
+    env = {k: v for k, v in os.environ.items() if k not in NESTED}
     return sh(RT.interactive_command(exe, prompt), env=env)
 
 

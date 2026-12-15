@@ -271,7 +271,13 @@ def cmd_doctor(args) -> int:
 
 
 OPERATOR = ".optimizer/procedures/operator.md"
-NESTED = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")  # set inside a Claude Code session; the CLI refuses to nest
+# Set by the agent CLI terminator was started from (Claude Code, Copilot CLI) for its own processes: the session
+# terminator opens is a new one, not that process's child (the same list as the payload's session_env.NESTED).
+NESTED = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "COPILOT_LOADER_PID", "COPILOT_SUPERVISED",
+          "COPILOT_RESTART_SUPERVISOR", "COPILOT_RESTART_SUPERVISOR_DIST_DIR", "COPILOT_CLI_RUN_AS_NODE",
+          "COPILOT_CONNECTION_TOKEN", "COPILOT_AGENT_SESSION_ID", "COPILOT_RUN_APP", "COPILOT_DETACHED_SESSION",
+          "COPILOT_DETACHED_PARENT_SESSION_ID", "COPILOT_DETACHED_PARENT_ENGAGEMENT_ID", "COPILOT_OSC7577_OWNER_PID",
+          "COPILOT_CLI_DIST_DIR", "COPILOT_CLI_RESOLVED_DIST_DIR")
 
 
 def cmd_agent(args) -> int:

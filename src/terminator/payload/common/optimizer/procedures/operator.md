@@ -60,6 +60,11 @@ Say so plainly ("all checks green"), list any `warn` left, and ask what to run n
 | Where it stands | `terminator status --json` | seconds |
 | Final test | the person runs `terminator final` in a terminal of their own (it refuses a session without one) | minutes |
 
+- `pilot`, `baseline` and `run` start agent sessions that do not inherit this shell's secrets: `session_env.py`
+  removes every variable named like a token, key, secret or password (only the agent CLI's own sign-in and
+  `runtime.pass_env` stay), removes the variables of this session's own CLI, and blocks `git push`. Your eval still
+  gets the keys it needs (`run_cases` puts them back from the private folder). `terminator doctor --json` shows the
+  count in its row `secrets kept from agent sessions`. So it is safe to start them from here.
 - Commands you start have no keyboard: keep `--auto` / `--yes` as above. The person who wants to approve each
   proposal runs `terminator pilot` or `terminator run` in a terminal of their own instead.
 - Run only the step the person chose. `pilot`, `baseline` and `run` start their own agent sessions and can

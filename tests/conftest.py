@@ -99,3 +99,22 @@ def standins(tmp_path, monkeypatch) -> Path:
     monkeypatch.delenv("COPILOT", raising=False)
     monkeypatch.setenv("MLFLOW_DISABLE_AGENT_HINT", "1")
     return bin_dir
+
+
+@pytest.fixture
+def no_secrets(monkeypatch):
+    """No secret-looking variable from this machine (the payload's own rule): screens and counts are the same
+    on every machine."""
+    import os
+    import sys
+
+    scripts = Path(__file__).parent.parent / "src/terminator/payload/common/optimizer/scripts"
+    sys.path.insert(0, str(scripts))
+    try:
+        from session_env import is_secret
+    finally:
+        sys.path.remove(str(scripts))
+        for module in ("session_env", "common"):  # other tests import the pinned scripts from a repo of their own
+            sys.modules.pop(module, None)
+    for name in [n for n in os.environ if is_secret(n)]:
+        monkeypatch.delenv(name)

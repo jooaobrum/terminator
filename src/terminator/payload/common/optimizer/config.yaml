@@ -6,6 +6,9 @@ runtime:
   cli: ""                # the agent CLI: claude | copilot
   python: "python"       # how to start YOUR project's Python (it runs the harness scripts, your agent and judges)
   env_setup: ""          # optional command run before each session, e.g. setUv (a function in your shell profile)
+  # Agent sessions get no secret from your shell (names with TOKEN, SECRET, PASSWORD, API_KEY, ...); your eval
+  # still does. List here the ones the agent CLI itself needs, e.g. ["AZURE_OPENAI_API_KEY"].
+  pass_env: []
 
 target:
   name: my-agent

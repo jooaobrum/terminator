@@ -14,6 +14,7 @@
 │ ✓ working tree committed  clean  │
 │ ✓ Claude Code CLI  2.1.346 (Claude Code)  │
 │ ✓ signed in  │
+│ ✓ secrets kept from agent sessions  1 (COPILOT_GITHUB_TOKEN) - your eval still gets them  │
 │ ✓ agents in .claude/agents  8 of 8  │
 │ ✓ models set in the agent files  │
 │ ✓ stop hook (.claude/settings.json)  │
