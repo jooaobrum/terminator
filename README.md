@@ -96,11 +96,50 @@ terminator run           # and in another terminal: terminator watch
 terminator final
 ```
 
-**Or stay inside the harness.** `terminator` with no command (or `terminator agent`) opens your agent CLI in
-the repo as the harness operator. It runs `terminator doctor --json`, fixes what it can (`runtime.python`,
-the adapter, the architecture document), asks you when a choice is yours, and once every check is green asks
-which step to run (pilot, baseline, run, status). You answer in the session; leave it with `/exit`. It never
+### Or stay inside the harness
+
+`terminator` with no command (or `terminator agent`) opens your agent CLI in the repo as the harness operator.
+It runs `terminator doctor --json`, fixes what it can (`runtime.python`, the adapter, the architecture
+document), asks you when a choice is yours, and once every check is green asks which step to run. It never
 changes your eval, dataset or agent code without asking, and it cannot push.
+
+Once, in a repo set up with an older terminator: `terminator upgrade` (it adds the operator procedure).
+
+**From a terminal** (PowerShell, cmd, the VS Code terminal, bash):
+
+```powershell
+cd C:\src\shop-agent
+terminator                # opens Claude Code or Copilot CLI (the one init chose) as the harness operator
+```
+
+Then talk to it: "check again", "fix what is red", "run the pilot", "how is the run going?". Leave with `/exit`.
+
+**Inside a Claude Code or GitHub Copilot CLI session you already have open** (started in the repo), send:
+
+```text
+Follow .optimizer/procedures/operator.md
+```
+
+It runs the commands that need no keyboard itself:
+
+```bash
+terminator doctor --json      # check
+terminator pilot --auto       # pilot
+terminator baseline           # baseline
+terminator run --yes          # rounds
+terminator status --json      # progress
+```
+
+`terminator` / `terminator agent` cannot open a session from inside one: the session's shell has no terminal
+(exit 2).
+
+**Always in your own terminal** (they need your keyboard):
+
+```powershell
+terminator watch     # the run live, and choosing among proposals
+terminator final     # final test on the frozen test set
+terminator rehash    # accept your own edits to protected files
+```
 
 Every command ends with one `next:` line. The project's own Python runs the harness scripts, your agent and
 your judges (`runtime.python` in `.optimizer/config.yaml`); it needs `pyyaml`, `mlflow`, `rich` and
