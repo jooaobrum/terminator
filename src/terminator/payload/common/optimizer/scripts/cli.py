@@ -234,7 +234,9 @@ def open_agent(prompt: str) -> int:
         console.print(f"[red]{CLI} not found.[/] Install {LABEL} and run `{CLI}` once to sign in.")
         return 1
     console.print(Text(f"Opening {LABEL} with:\n  {prompt}\n", style="grey70"))
-    return sh(RT.interactive_command(exe, prompt))
+    # Started from inside a Claude Code session (terminator agent): the CLI refuses a session that looks nested.
+    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
+    return sh(RT.interactive_command(exe, prompt), env=env)
 
 
 def cmd_setup(args) -> int:

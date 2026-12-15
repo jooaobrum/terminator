@@ -142,3 +142,19 @@ def test_operator_procedure_names_only_real_commands():
     commands = set(parser._subparsers._group_actions[0].choices)
     for cmd in set(re.findall(r"`terminator (\w+)", text)):
         assert cmd in commands, cmd
+
+
+def test_an_older_harness_keeps_its_setup_and_bare_terminator_says_upgrade(repo, standins, run, recorder):
+    init(run)
+    (repo / ".optimizer/procedures/operator.md").unlink()  # a harness written before the operator existed
+    recorded = recorder("claude")
+    code, out = run()
+    assert code == 0 and "terminator upgrade" in out and "<command>" in out  # help, and the way to the session
+    code, out = run("setup", "--eval", "evals/run.py")
+    assert code == 7, out  # the pinned setup opened the CLI, as it did before
+    seen = recorded()
+    assert "setup-adapt-existing-eval.md" in seen["argv"][0] and "evals/run.py" in seen["argv"][0]
+    assert not seen["nested"]  # the pinned script's session is not nested either
+    assert "upgrade available" in " ".join(out.split())
+    code, out = run("agent")
+    assert code == 3

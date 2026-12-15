@@ -281,6 +281,9 @@ def cmd_agent(args) -> int:
     lock = lockmod.require(root)
     adapter = ADAPTERS[lock.cli]
     if not (root / OPERATOR).exists():
+        if getattr(args, "cmd", None) == "setup":  # a harness from before the operator: its own setup, as before
+            ui.upgrade_available(lock.version)
+            return cmd_loop(args)
         raise TerminatorError(f"this repo's harness ({lock.version}) has no {OPERATOR}", PREREQUISITE,
                               fix="terminator upgrade")
     exe = adapter.executable_path()
@@ -507,10 +510,11 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _set_up_here() -> bool:
+def _operator_here() -> bool:
+    """A set-up repo whose harness ships the operator procedure: bare `terminator` opens the session there."""
     root = find_root(Path.cwd())
     try:
-        return root is not None and lockmod.read(root) is not None
+        return root is not None and lockmod.read(root) is not None and (root / OPERATOR).exists()
     except TerminatorError:
         return False
 
@@ -523,9 +527,16 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
     try:
         if not getattr(args, "func", None):
-            if _interactive() and _set_up_here():  # bare `terminator` in a set-up repo: into the harness
+            if _interactive() and _operator_here():  # bare `terminator` in a set-up repo: into the harness
                 return cmd_agent(args)
             parser.print_help()
+            root = find_root(Path.cwd())
+            try:
+                lock = lockmod.read(root) if root else None
+            except TerminatorError:
+                lock = None
+            if lock is not None and not (root / OPERATOR).exists():  # set up before the operator existed
+                ui.console.print(ui.next_line("terminator upgrade") + "   (then `terminator` opens your agent CLI here)")
             return OK
         return args.func(args)
     except TerminatorError as exc:
