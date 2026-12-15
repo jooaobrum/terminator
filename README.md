@@ -130,11 +130,8 @@ terminator run --yes          # rounds
 terminator status --json      # progress
 ```
 
-The agent sessions these commands start do not inherit your shell's secrets. Every variable named like a
-token, key, secret or password is held back, except the agent CLI's own sign-in and the names you list in
-`runtime.pass_env` in `.optimizer/config.yaml`. The variables of the Claude Code or Copilot session you started
-them from are dropped too. Your eval still gets its keys: the harness keeps the held-back ones in the private
-folder and puts them back only for your agent and judges. `terminator doctor` shows how many it holds back.
+The agent sessions these commands start do not inherit your shell's secrets, so Copilot or Claude can start
+them safely: see [Secrets and agent sessions](#secrets-and-agent-sessions).
 
 `terminator` / `terminator agent` cannot open a session from inside one: the session's shell has no terminal
 (exit 2).
@@ -211,6 +208,52 @@ With GitHub Copilot CLI:
 Outside the repo, one private folder holds what the optimizer must never read: the val, guard and test cases,
 their results, the hashes and the traces. It is `%USERPROFILE%\.terminator\<repo>-<id>\` on Windows and
 `~/.terminator/<repo>-<id>/` on Ubuntu, or under `$TERMINATOR_HOME` when set (an absolute path outside the repo).
+
+## Secrets and agent sessions
+
+`terminator pilot`, `baseline` and `run` start agent sessions (`claude -p`, `copilot -p`) with an environment
+built by `.optimizer/scripts/session_env.py`, not with your whole shell. This is what lets Copilot CLI or Claude
+Code start them from inside a session without handing over your tokens.
+
+| Variable | In the agent session | For your eval (agent under test, judges) |
+| --- | --- | --- |
+| Named like a secret: `TOKEN`, `SECRET`, `PASSW`, `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `CREDENTIAL`, `_KEY`, `_AUTH`, `COOKIE`, `CONNECTION_STRING`, `_PAT`, `DSN` | held back | put back by `eval.py` |
+| The CLI's own sign-in: `COPILOT_GITHUB_TOKEN` (or `GH_TOKEN` / `GITHUB_TOKEN` passed under that name), `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` | kept | kept |
+| Listed in `runtime.pass_env` | kept | kept |
+| `GH_TOKEN`, `GITHUB_TOKEN`, `SSH_AUTH_SOCK`, git askpass | removed (no push) | removed |
+| The parent session's own: `CLAUDECODE`, `COPILOT_LOADER_PID`, `COPILOT_AGENT_SESSION_ID`, ... | removed | removed |
+| Everything else (`PATH`, `HOME`, proxies, your settings) | kept | kept |
+
+The held-back values are written to `withheld-env.json` in the private folder (outside the repo, readable only by
+you on Linux and macOS). When a session runs `eval.py`, `run_cases` loads them back into the environment of your
+agent and judges; a variable already set wins.
+
+When the agent CLI itself needs a variable that looks like a secret (for example the key of its own model
+provider), list it in `.optimizer/config.yaml`:
+
+```yaml
+runtime:
+  pass_env: ["AZURE_OPENAI_API_KEY"]
+```
+
+`terminator doctor` shows the row `secrets kept from agent sessions` with the count and the first names, so you
+can check before a run. A variable whose name does not look like a secret is not held back: rename it, or keep it
+out of the shell you start terminator from.
+
+Like the push block above, this keeps secrets out of the session's environment; it is not a sandbox. A session
+that deliberately runs code to read the private folder can still find `withheld-env.json`.
+
+**After updating terminator**, bring the change into each project:
+
+```powershell
+cd C:\src\terminator; git pull      # an install from a clone; otherwise: terminator update
+cd C:\src\shop-agent
+terminator upgrade                    # the new session_env.py
+terminator doctor                     # the new row
+```
+
+An edited `config.yaml` stays as it is (the new one is saved next to it as `config.yaml.terminator-new`). No
+`pass_env` line means an empty list: add the line yourself when the agent CLI needs a variable.
 
 ## Upgrade, update, remove
 
