@@ -484,7 +484,8 @@ def main() -> None:
         entry = round_entry(state, args.round)
         proposed = [c for c in candidates(args.round) if c["status"] == "proposed"]
         chat = bool(args.approve or args.reject or args.note)
-        if not args.auto and not chat and not sys.stdin.isatty():
+        # stdout too: on Windows a stdin of NUL reads as a terminal, and a chat's tool captures stdout
+        if not args.auto and not chat and not (sys.stdin.isatty() and sys.stdout.isatty()):
             sys.exit("review needs a human at the terminal, their answer (--approve / --reject), or --auto.")
         if chat:
             review_from_answer(proposed, args)
