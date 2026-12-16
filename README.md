@@ -96,6 +96,47 @@ terminator run           # and in another terminal: terminator watch
 terminator final
 ```
 
+### Or run it from a chat: `/terminator`
+
+The whole flow also runs from a chat, with the chat's agent in charge of the order: VS Code Copilot Chat (agent
+mode), Copilot CLI or Claude Code. `terminator init` writes the `/terminator` skill next to the agents
+(`.github/skills/terminator/` or `.claude/skills/terminator/`).
+
+1. In a terminal, once: `terminator init` (and `terminator upgrade` in a repo set up before this).
+2. Open the repo in VS Code, open Copilot Chat in agent mode, and type `/terminator`.
+3. It answers with where you are and what comes next:
+
+   ```
+   terminator · shop-agent
+   state:   round 3, review
+   best:    c004 · val net +4 · 2 rounds done
+   next:    show you the 3 proposals of round 3
+   1. go   2. run 3 rounds   3. auto   4. status / stop
+   ```
+
+4. Answer in plain words: `go`, `run 3 rounds`, `auto`, `status`, `stop`. At each review it lists the proposals
+   and you answer like `build 1 and 3, 2 is too wide`; it records exactly that.
+5. When it stops, run the final test yourself, in a terminal: `terminator final`.
+
+What it does in between:
+- **setup:** `terminator doctor`, fixed with you;
+- **baseline:** `terminator baseline`, after you say yes;
+- **each round:** it follows the same procedures as `terminator run` (`round-propose.md`, `round-build.md`),
+  calling the harness's subagents (analyzer, builder, ...) and scripts (`ledger.py`, `eval.py`, `compare.py`).
+
+The rules don't depend on the chat getting the order right. The scripts enforce them:
+- `eval.py` refuses the test split and a changed test set;
+- val and guard results reach the chat only as counts;
+- `ledger.py built` and `promote` refuse while a protected file or the test set differs from the baseline;
+- `review` takes the person's answer for every proposal (`--approve`, `--reject CID=REASON`, `--note`), or `--auto`;
+- only `compare.py` makes a candidate eligible for promotion.
+
+Fewer prompts: the chat asks before each terminal command. Approve `terminator ...` and
+`python .optimizer/scripts/...` for the session when it offers to, and keep the prompts for anything else.
+
+Chat or `terminator run`: both write the same ledger, so you can start in one and continue in the other. Use
+`terminator run --yes` for long unattended runs and CI: a chat needs the editor open. Don't run both at once.
+
 ### Or stay inside the harness
 
 `terminator` with no command (or `terminator agent`) opens your agent CLI in the repo as the harness operator.
@@ -156,6 +197,7 @@ your judges (`runtime.python` in `.optimizer/config.yaml`); it needs `pyyaml`, `
 | `terminator init` | writes the harness into this repo (`--yes --cli claude\|copilot` with no prompts; `--strong-model`, `--cheap-model`, `--run-cmd`, `--cases`, `--python`, `--env-setup`, `--adopt`, `--force`, `--relink <id>`). In a clone of a repo whose harness is committed, it only links this clone to a private folder (its own; a new clone needs its own `terminator baseline`). After `remove`, it reuses the private folder and its frozen test set | 0, 2 conflict, 3 not a git repo or CLI not installed |
 | `terminator doctor` | every check, each problem with a one-line fix (`--json`: one JSON list, what the agent session reads) | 0 all ok, 3 any failure |
 | `terminator` / `terminator agent` | opens your agent CLI in this repo as the harness operator: checks, fixes, asks you, runs the step you choose | the session's own, 2 no terminal, 3 CLI not found |
+| `/terminator` (in a chat) | the whole flow from VS Code Copilot Chat, Copilot CLI or Claude Code: setup, baseline, rounds with your reviews in the chat | - |
 | `terminator setup` | the same session, told to fix every failing check first (`--eval`, `--dataset` as hints) | as `agent` |
 | `terminator architecture` | opens your agent CLI to write `.optimizer/architecture.md` (`--docs`) | 0, 1 |
 | `terminator smoke` | checks your agent CLI in a throwaway folder; `--real` also checks the 8 agents, push blocking and your CLI settings | 0, 1 names the check |

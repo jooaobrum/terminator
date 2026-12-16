@@ -1,4 +1,4 @@
-removes the 67 files terminator init created (from .optimizer/terminator.lock)
+removes the 69 files terminator init created (from .optimizer/terminator.lock)
 keeps: your edits listed above, your agent code, your git history
 private folder kept: <private>/
 ✓ removed · git status shows only your own changes

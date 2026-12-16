@@ -3,8 +3,9 @@
   .claude/agents/  8 agents (optimizer, rationalizer, analyzer, builder, researcher,
   trace-summarizer, goal-tree, trajectory-scorer)
   .claude/settings.json  stop hook
+  .claude/skills/terminator/  the terminator skill: the same steps, run from a chat
   .gitignore  + .optimizer/worktrees/, .optimizer/.bin/
-  .optimizer/terminator.lock  version <version>, 67 files with hashes
+  .optimizer/terminator.lock  version <version>, 69 files with hashes
 ✓ private folder (outside the repo): <private>/
   test/val/guard, hashes, traces
 ✓ nothing changed outside this repo and that folder
@@ -16,3 +17,4 @@
 │ 4 terminator baseline  labels, splits, frozen test set  │
 │ 5 terminator run  + terminator watch  in a second terminal  │
 ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+or from a chat: <path> in VS Code Copilot Chat, Copilot CLI or Claude Code runs the same steps with you

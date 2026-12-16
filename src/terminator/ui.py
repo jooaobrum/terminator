@@ -146,6 +146,8 @@ def init_done(result) -> None:
         (".optimizer/", "config, procedures, adapter template, hints, scripts"),
         (a.agents_dir + "/", f"{plural(len(agents), 'agent')} ({', '.join(agents)})"),
         (a.hook_path, "stop hook"),
+        *[(p.rsplit("/", 1)[0] + "/", "the terminator skill: the same steps, run from a chat")
+          for p in result.written if p.endswith("/skills/terminator/SKILL.md")],
         *[(m.path, m.describe) for m in a.merged_json if m.path != a.hook_path],
         (".gitignore", "+ " + ", ".join(GITIGNORE_ENTRIES)),
         (LOCK_PATH, f"version {result.lock.version}, {plural(len(result.lock.files), 'file')} with hashes"),
@@ -187,6 +189,9 @@ def init_done(result) -> None:
             if what is None else Text(what, style="grey70")
         grid.add_row(Text.assemble((f"{i} ", "bold"), (cmd, "bold cyan")), right)
     console.print(Panel(grid, title="next", title_align="left", border_style="green"))
+    console.print(Text.assemble(("or from a chat: ", "grey70"), ("/terminator", "bold cyan"),
+                                (" in VS Code Copilot Chat, Copilot CLI or Claude Code runs the same steps with you",
+                                 "grey70")))
 
 
 # --- screen 16: remove ------------------------------------------------------------------------------------

@@ -22,7 +22,7 @@ from collections import Counter
 
 from common import (
     CANDIDATES_DIR, RESULTS_DIR, ROOT, append_jsonl, load_config, load_split, log_mlflow, private_dir,
-    read_jsonl, read_yaml, redact, run_cases, stratified_sample,
+    read_jsonl, read_yaml, redact, run_cases, stratified_sample, test_set_changed, TEST_SET_CHANGED,
 )
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -37,6 +37,9 @@ if args.split == "test":
     sys.exit("The test split is frozen. Only a human runs it, with final_eval.py.")
 
 cfg = load_config()
+if test_set_changed(cfg):  # also checked here: an orchestrator in a chat runs eval.py without terminator run
+    print("test set changed: it no longer matches the hash recorded at baseline. Stop.", file=sys.stderr)
+    sys.exit(TEST_SET_CHANGED)
 if args.review:
     if args.split != "train" or "," in args.candidates or args.ids or args.sample:
         sys.exit("--review takes one candidate and no --split/--ids/--sample: the harness picks the cases.")

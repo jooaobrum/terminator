@@ -40,7 +40,7 @@ import sys
 
 from common import (
     CANDIDATES_DIR, LEDGER_DIR, OPT, RESULTS_DIR, ROOT, STATE_FILE, TEST_SET_CHANGED, WORKTREES_DIR, git, deny_paths, guarded_changes, guarded_paths,
-    load_config, now, private_dir, read_jsonl, read_yaml, sha256_protected, write_yaml,
+    load_config, now, private_dir, read_jsonl, read_yaml, sha256_protected, test_set_changed, write_yaml,
 )
 
 LEVERS = {
@@ -180,6 +180,59 @@ def review_by_selection(proposed: list, round_no: int) -> None:
         print(f"added {new_id} to {HINTS_FILE.relative_to(ROOT)}")
 
 
+def review_from_answer(proposed: list, args) -> None:
+    """The person's answer, relayed from a chat: each proposal approved or rejected with a reason, notes optional."""
+    def pairs(items: list, what: str) -> dict:
+        out = {}
+        for item in items:
+            cid, sep, text = item.partition("=")
+            if not sep or not text.strip():
+                sys.exit(f"--{what} takes CID=TEXT, got '{item}'.")
+            out[cid.strip()] = text.strip()
+        return out
+
+    approved = {x.strip() for x in args.approve.split(",") if x.strip()}
+    rejected, notes = pairs(args.reject, "reject"), pairs(args.note, "note")
+    ids = {c["id"] for c in proposed}
+    unknown = sorted((approved | set(rejected) | set(notes)) - ids)
+    if unknown:
+        sys.exit(f"Not proposals of this round: {unknown}. Proposed: {sorted(ids)}.")
+    both = sorted(approved & set(rejected))
+    if both:
+        sys.exit(f"Both approved and rejected: {both}.")
+    undecided = sorted(ids - approved - set(rejected))
+    if undecided:
+        sys.exit(f"Ask the person about {undecided} too: every proposal is approved or rejected with a reason.")
+    for c in proposed:
+        if c["id"] in approved:
+            c["status"], c["approved_by"] = "approved", "you"
+            c["human_note"] = notes.get(c["id"])
+        else:
+            c["status"], c["human_note"] = "rejected", rejected[c["id"]]
+        save_candidate(c)
+
+
+def require_guard_clean(cid: str) -> None:
+    """Before a candidate counts (built, promoted): the protected files of the main checkout and the frozen test
+    set are as the baseline recorded them. The loop checks this between phases; an orchestrator in a chat calls
+    the scripts directly, so the scripts check it too, and record it in the ledger as the guard does."""
+    stored_file = private_dir(cfg) / "protected.sha256.json"
+    changed = guarded_changes(cfg, json.loads(stored_file.read_text(encoding="utf-8"))) if stored_file.exists() else []
+    reason = f"protected file changed: {changed[0]}" if changed else \
+        "test set changed since the baseline" if test_set_changed(cfg) else ""
+    if not reason:
+        return
+    cand = get_candidate(cid)
+    if cand["status"] not in ("promoted", "discarded", "rejected"):
+        cand.update(status="rejected", decision_reason=reason, rejected_by="guard")
+        save_candidate(cand)
+        with (LEDGER_DIR / "guard.log").open("a", encoding="utf-8") as f:
+            f.write(f"{now()} round={cand['round']} {cid} rejected: {reason}\n")
+    print(f"{cid}: REJECTED by the guard, {reason}\nRestore it, or run terminator rehash if you changed it yourself.",
+          file=sys.stderr)
+    sys.exit(TEST_SET_CHANGED)
+
+
 OUT_OF_SCOPE = {"data_gap", "judge_error"}
 
 
@@ -285,6 +338,10 @@ def main() -> None:
     p = sub.add_parser("mode"); p.add_argument("round", type=int)
     sub.add_parser("next")
     p = sub.add_parser("review"); p.add_argument("round", type=int); p.add_argument("--auto", action="store_true")
+    # The person's answer given in a chat (the /terminator skill): every proposal approved or rejected, no terminal.
+    p.add_argument("--approve", default="", help="ids the person approved, comma-separated")
+    p.add_argument("--reject", action="append", default=[], metavar="CID=REASON", help="a rejected id and why (repeat)")
+    p.add_argument("--note", action="append", default=[], metavar="CID=NOTE", help="the person's note for the builder")
     p = sub.add_parser("round-check"); p.add_argument("round", type=int); p.add_argument("phase", choices=["propose", "build"])
     p = sub.add_parser("relaunch"); p.add_argument("round", type=int); p.add_argument("phase")
     sub.add_parser("verify")
@@ -426,9 +483,12 @@ def main() -> None:
         state = load_state()
         entry = round_entry(state, args.round)
         proposed = [c for c in candidates(args.round) if c["status"] == "proposed"]
-        if not args.auto and not sys.stdin.isatty():
-            sys.exit("review needs a human at the terminal (or --auto).")
-        if args.auto:
+        chat = bool(args.approve or args.reject or args.note)
+        if not args.auto and not chat and not sys.stdin.isatty():
+            sys.exit("review needs a human at the terminal, their answer (--approve / --reject), or --auto.")
+        if chat:
+            review_from_answer(proposed, args)
+        elif args.auto:
             for c in proposed:
                 c["status"], c["approved_by"] = "approved", "auto"
                 save_candidate(c)
@@ -454,6 +514,7 @@ def main() -> None:
         print(f"{args.cid}: worktree at {cand['worktree']} (branch {cand['branch']}). Edit and commit there.")
 
     elif args.cmd == "built":
+        require_guard_clean(args.cid)
         cand = get_candidate(args.cid)
         wt = ROOT / cand["worktree"]
         if git("status", "--porcelain", cwd=wt):
@@ -518,11 +579,16 @@ def main() -> None:
                 cand["patch"] = str(patch_file.relative_to(ROOT)).replace("\\", "/")
                 git("worktree", "remove", "--force", str(wt))
             git("branch", "-D", cand["branch"])
-        cand.update(status="discarded", decision_reason=args.reason)
-        save_candidate(cand)
-        print(f"{args.cid}: discarded ({args.reason})")
+        if cand.get("rejected_by") == "guard":  # the guard's reason stands; only the worktree goes
+            save_candidate(cand)
+            print(f"{args.cid}: worktree removed, stays rejected by the guard ({cand['decision_reason']})")
+        else:
+            cand.update(status="discarded", decision_reason=args.reason)
+            save_candidate(cand)
+            print(f"{args.cid}: discarded ({args.reason})")
 
     elif args.cmd == "promote":
+        require_guard_clean(args.cid)
         cand = get_candidate(args.cid)
         ev = cand.get("eval", {})
         if not (ev.get("val", {}).get("eligible") and ev.get("guard", {}).get("eligible")):
